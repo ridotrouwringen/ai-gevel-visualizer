@@ -39,6 +39,33 @@ function camera(h:number[],iw:number,ih:number,H:number){
   return {W,project};
 }
 
+// A local style scale cannot justify full perspective extrusion. Keep a
+// bounded visual relief, proportional to this window, independent of earlier
+// selections. The known-depth product dimensions are not photo measurements.
+const MAX_INDICATIVE_DEPTH_PER_HEIGHT = .5;
+function indicativeDepthDirection(points:Point[],iw:number,ih:number){
+  const h=unitQuadHomography(points);
+  if(Math.abs(h[6])+Math.abs(h[7])<1e-8)return null;
+  const f=.9*iw;
+  const u=[(h[0]-iw/2*h[6])/f,(h[3]-ih/2*h[6])/f,h[6]];
+  const v=[(h[1]-iw/2*h[7])/f,(h[4]-ih/2*h[7])/f,h[7]];
+  const normal=cross(u,v),n=length(normal);
+  if(!Number.isFinite(n)||n<1e-12||normal[2]<=0)return null;
+  const x=points.reduce((sum,p)=>sum+p.x/4,0),y=points.reduce((sum,p)=>sum+p.y/4,0);
+  const dx=((x-iw/2)/f*normal[2]-normal[0])/n;
+  const modelDy=((y-ih/2)/f*normal[2]-normal[1])/n;
+  const slope=Math.atan2(points[1].y-points[0].y+points[2].y-points[3].y,
+    points[1].x-points[0].x+points[2].x-points[3].x);
+  // Near-parallel verticals don't provide a stable pitch. In that case the
+  // slope of the horizontal frame edges supplies a modest visual vertical cue.
+  const pitchEvidence=Math.min(1,Math.abs(h[7])/.025);
+  const dy=modelDy*pitchEvidence-Math.sin(slope)*dx*(1-pitchEvidence);
+  const size=Math.hypot(dx,dy);
+  if(!Number.isFinite(size)||size<1e-5)return null;
+  const factor=Math.min(1,MAX_INDICATIVE_DEPTH_PER_HEIGHT/size);
+  return {x:dx*factor,y:dy*factor};
+}
+
 export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:number,ih:number,hints:MetricHints,reference?:{quad:Point[];hints:MetricHints;mountingMode:MountingMode}):ComponentGeometry{
   if(mode!=='OP_DE_DAG'&&mode!=='IN_DE_DAG')throw Error('Ongeldige montagemethode.');
   if(quad.length!==4||quad.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))throw Error('Vier geldige kozijnpunten vereist.');
@@ -80,14 +107,19 @@ export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:numbe
   notes.push(scaleSource==='masonry-count-60mm-assumption'?'Schaal uit getelde steenlagen: testuitgangspunt 60 mm per laag inclusief voeg. Kast 180 mm hoog en diep (3 lagen); lamellen 45 mm (¾ laag).':known?'De verhouding is gebaseerd op herhaling in de gevel met een aangenomen laaghoogte van 6 cm.':'Geen bruikbare schaalreferentie gevonden; productmaten worden alleen als visuele verhouding getoond.');
   if(referenceStatus==='shared')notes.push('Kast, geleiders en lamellen gebruiken dezelfde vaste verhouding op dit gevelvlak.');
   if(referenceStatus==='unscaled')notes.push('Geen betrouwbare gedeelde schaal gevonden; dit kleinere kozijn gebruikt een eigen indicatieve verhouding.');
-  if(referenceStatus==='separate-plane')notes.push('Dit kozijn heeft een andere gevelrichting; de verhouding is afzonderlijk indicatief.');
+  if(referenceStatus==='separate-plane')notes.push('Een gedeelde schaal kon niet betrouwbaar worden bepaald; dit kozijn gebruikt een eigen indicatieve verhouding.');
   if(!Number.isFinite(H)||H<400||H>15000||!Number.isFinite(W)||W<250||W>20000)throw Error('De geschatte schaal is niet bruikbaar. Kies een duidelijker kozijn.');
   const rect=(x0:number,y0:number,x1:number,y1:number,z=0):XYZ[]=>[[x0,y0,z],[x1,y0,z],[x1,y1,z],[x0,y1,z]];
   const planar=(p:XYZ)=>projectHomography(h,{x:p[0]/W,y:p[1]/H});
-  // OP_DE_DAG guides have the approved 25mm depth. No extra depth is
-  // inferred for the curtain, bottom rail or the actual recess.
+  const reliefDirection=mode==='OP_DE_DAG'&&!known?indicativeDepthDirection(quad,iw,ih):null;
+  const projectRelief=(p:XYZ)=>{
+    const wall=planar(p),d=screenH/H*p[2];
+    return {x:wall.x+d*reliefDirection!.x,y:wall.y+d*reliefDirection!.y};
+  };
+  // Mounting anchors always remain on the wall for outside mounting;
+  // the depth displaces the front, not the anchoring plane.
   const make=(depth:boolean)=>{
-    const faces:Face[]=[],P=depth&&pose?pose.project:planar;
+    const faces:Face[]=[],P=depth?(reliefDirection?projectRelief:pose?.project??planar):planar;
     const add=(name:string,points:XYZ[],texture:Face['texture'],shade?:number)=>faces.push({name,quad:points.map(P),texture,...(shade===undefined?{}:{shade})});
     const inside=mode==='IN_DE_DAG',g=COMPONENT_DIMENSIONS.guideWidth,b=COMPONENT_DIMENSIONS.bottomAllowance,box=COMPONENT_DIMENSIONS.cassetteHeight;
     const x0=inside?g:0,x1=inside?W-g:W,y0=inside?box:0;
@@ -113,19 +145,19 @@ export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:numbe
     if(depth&&!inside){
       for(const [i,j,tone] of [[0,1,1.12],[1,2,.82],[2,3,.65],[3,0,.92]]){
         const points=[back[i],back[j],front[j],front[i]],q=points.map(P);
-        const area=Math.abs(q.reduce((s,p,k)=>s+p.x*q[(k+1)%4].y-p.y*q[(k+1)%4].x,0))/2;
+        const area=q.reduce((s,p,k)=>s+p.x*q[(k+1)%4].y-p.y*q[(k+1)%4].x,0)/2;
         if(area>.1)add('cassette-side',points,[600,95,16,16],tone);
       }
     }
     add('cassette-front',depth?front:back,[0,0,1264,150]);
     return faces;
   };
-  let faces:Face[];
+  let faces:Face[],depthRendered=mode==='OP_DE_DAG'&&Boolean(known?pose:reliefDirection);
   try{
-    faces=make(Boolean(pose)&&mode==='OP_DE_DAG');
+    faces=make(depthRendered);
     if(faces.some(f=>f.quad.some(p=>Math.abs(p.x)>iw*4||Math.abs(p.y)>ih*4)))throw Error('Onveilige projectie.');
-  }catch{pose=null;W=H*screenW/screenH;faces=make(false);}
-  if(mode==='OP_DE_DAG')notes.push(pose?'Geleiders steken 25 mm uit vanaf het metselwerk; de zijkanten volgen het cameraperspectief.':'De diepte van de kast en geleiders kan bij deze foto niet betrouwbaar worden geprojecteerd en is vlak weergegeven.');
+  }catch{pose=null;depthRendered=false;W=H*screenW/screenH;faces=make(false);}
+  if(mode==='OP_DE_DAG')notes.push(depthRendered?(reliefDirection?'Bak en geleiders liggen op het metselwerk. De getoonde diepte is indicatief (productmaten: 180 mm bak, 25 mm geleiders).':'Geleiders steken 25 mm uit vanaf het metselwerk; de zijkanten volgen het cameraperspectief.'):'De diepte van de kast en geleiders kan bij deze foto niet betrouwbaar worden geprojecteerd en is vlak weergegeven.');
   if(mode==='IN_DE_DAG')notes.push('De werkelijke diepte van de negge is niet uit de foto vastgesteld.');
   const bodyHeight=H-COMPONENT_DIMENSIONS.bottomAllowance-(mode==='IN_DE_DAG'?COMPONENT_DIMENSIONS.cassetteHeight:0);
   const referenceBody=referenceHeight-COMPONENT_DIMENSIONS.bottomAllowance-(referenceMode==='IN_DE_DAG'?COMPONENT_DIMENSIONS.cassetteHeight:0);
