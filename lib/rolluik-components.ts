@@ -8,9 +8,9 @@ import type { MountingMode } from '../types/visualizer';
 // its 45mm visual allowance is not an approved manufacturing specification.
 export const COMPONENT_DIMENSIONS = { cassetteHeight:180, cassetteDepth:180, guideWidth:50, guideDepth:25, bottomAllowance:45, slatHeight:SLAT_HEIGHT_MM } as const;
 type XYZ = [number,number,number];
-type Face = { name:string; quad:Point[]; texture:[number,number,number,number]; shade?:number };
+type Face = { name:string; quad:Point[]; texture:[number,number,number,number]; shade?:number; headOnlyClip?:boolean };
 export type ComponentGeometry = {
-  faces:Face[]; clipQuad?:Point[]; frameWidthBasis:number; frameHeightBasis:number;
+  faces:Face[]; clipQuad?:Point[]; recessDepthMm?:number; cassetteOutsetMm?:number; frameWidthBasis:number; frameHeightBasis:number;
   scaleSource:MetricHints['scaleSource']; cameraStatus:'assumed'|'unavailable'; metricStatus:'indicative';
   dimensions:typeof COMPONENT_DIMENSIONS; notes:string[]; curtainTextureRows?:number; referenceStatus?:'shared'|'separate-plane'|'unscaled';
 };
@@ -66,7 +66,7 @@ function indicativeDepthDirection(points:Point[],iw:number,ih:number){
   return {x:dx*factor,y:dy*factor};
 }
 
-export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:number,ih:number,hints:MetricHints,reference?:{quad:Point[];hints:MetricHints;mountingMode:MountingMode}):ComponentGeometry{
+export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:number,ih:number,hints:MetricHints,reference?:{quad:Point[];hints:MetricHints;mountingMode:MountingMode},recessDepthMm?:number):ComponentGeometry{
   if(mode!=='OP_DE_DAG'&&mode!=='IN_DE_DAG')throw Error('Ongeldige montagemethode.');
   if(quad.length!==4||quad.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))throw Error('Vier geldige kozijnpunten vereist.');
   for(let i=0;i<4;i++){
@@ -111,6 +111,8 @@ export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:numbe
   if(!Number.isFinite(H)||H<400||H>15000||!Number.isFinite(W)||W<250||W>20000)throw Error('De geschatte schaal is niet bruikbaar. Kies een duidelijker kozijn.');
   const rect=(x0:number,y0:number,x1:number,y1:number,z=0):XYZ[]=>[[x0,y0,z],[x1,y0,z],[x1,y1,z],[x0,y1,z]];
   const planar=(p:XYZ)=>projectHomography(h,{x:p[0]/W,y:p[1]/H});
+  const depthKnown=mode==='IN_DE_DAG'&&typeof recessDepthMm==='number'&&Number.isFinite(recessDepthMm)&&recessDepthMm>=0&&recessDepthMm<=500;
+  const cassetteOutsetMm=depthKnown?Math.max(0,COMPONENT_DIMENSIONS.cassetteDepth-recessDepthMm!):undefined;
   const reliefDirection=mode==='OP_DE_DAG'&&!known?indicativeDepthDirection(quad,iw,ih):null;
   const projectRelief=(p:XYZ)=>{
     const wall=planar(p),d=screenH/H*p[2];
@@ -132,16 +134,24 @@ export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:numbe
         return direction?{x:wall.x+d*direction.x,y:wall.y+d*direction.y}:wall;
       };
       const part=(name:string,points:XYZ[],texture:Face['texture'],shade?:number)=>{
-        faces.push({name,quad:points.map(projectInside),texture,...(shade===undefined?{}:{shade})});
+        // In front of the wall the product can extend sideways in the image.
+        // Keep the upper lintel edge visible in this indicative preview.
+        const headOnlyClip=depthKnown&&points.some(p=>p[2]>0);
+        faces.push({name,quad:points.map(projectInside),texture,...(shade===undefined?{}:{shade}),...(headOnlyClip?{headOnlyClip}:{} )});
       };
-      const z=-COMPONENT_DIMENSIONS.guideDepth;
+      const z=depthKnown?COMPONENT_DIMENSIONS.guideDepth-recessDepthMm!:-COMPONENT_DIMENSIONS.guideDepth;
       const prism=(name:string,front:XYZ[],thickness:number,texture:Face['texture'],side:Face['texture'],opaque:boolean)=>{
         const back=front.map(([x,y,d])=>[x,y,d-thickness] as XYZ);
         if(direction){
           for(const [i,j,tone] of [[0,1,1.08],[1,2,.80],[2,3,.68],[3,0,.86]]){
             const points=[back[i],back[j],front[j],front[i]],q=points.map(projectInside);
             const area=q.reduce((sum,p,k)=>sum+p.x*q[(k+1)%4].y-p.y*q[(k+1)%4].x,0)/2;
-            if(area>.1)part(`${name}-recess-side-${i}`,points,side,tone);
+            if(area<=.1)continue;
+            if(depthKnown&&back[i][2]<0&&front[i][2]>0){
+              const lipI:XYZ=[back[i][0],back[i][1],0],lipJ:XYZ=[back[j][0],back[j][1],0];
+              part(`${name}-recess-side-${i}`,[back[i],back[j],lipJ,lipI],side,tone);
+              part(`${name}-outward-side-${i}`,[lipI,lipJ,front[j],front[i]],side,tone);
+            }else part(`${name}-recess-side-${i}`,points,side,tone);
           }
         }
         part(name,front,texture,opaque?1:undefined);
@@ -150,7 +160,7 @@ export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:numbe
       part('bottom',rect(g,H-b,W-g,H,z),[76,1035,1111,54]);
       prism('left-guide',rect(0,box,g,H,z),COMPONENT_DIMENSIONS.guideDepth,[36,173,30,887],[43,173,16,887],true);
       prism('right-guide',rect(W-g,box,W,H,z),COMPONENT_DIMENSIONS.guideDepth,[1200,173,30,887],[1207,173,16,887],true);
-      prism('cassette-front',rect(0,0,W,box,z),COMPONENT_DIMENSIONS.cassetteDepth,[0,0,1264,150],[600,95,16,16],false);
+      prism('cassette-front',rect(0,0,W,box,depthKnown?COMPONENT_DIMENSIONS.cassetteDepth-recessDepthMm!:z),COMPONENT_DIMENSIONS.cassetteDepth,[0,0,1264,150],[600,95,16,16],false);
       return faces;
     }
     const x0=0,x1=W,y0=0;
@@ -202,14 +212,14 @@ export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:numbe
     if(faces.some(f=>f.quad.some(p=>Math.abs(p.x)>iw*4||Math.abs(p.y)>ih*4)))throw Error('Onveilige projectie.');
   }catch{pose=null;depthRendered=false;W=H*screenW/screenH;faces=make(false);}
   if(mode==='OP_DE_DAG')notes.push(depthRendered?(reliefDirection?'Bak en geleiders liggen op het metselwerk. De getoonde diepte is indicatief (productmaten: 180 mm bak, 25 mm geleiders).':'Geleiders steken 25 mm uit vanaf het metselwerk; de zijkanten volgen het cameraperspectief.'):'De diepte van de kast en geleiders kan bij deze foto niet betrouwbaar worden geprojecteerd en is vlak weergegeven.');
-  if(mode==='IN_DE_DAG')notes.push('De bak (180 mm hoog en diep) sluit boven aan in de negge. De geleiders zijn 25 mm diep. De muur en latei dekken het product waar nodig af; de werkelijke negge- en fotomaten zijn niet vastgesteld.');
+  if(mode==='IN_DE_DAG')notes.push(depthKnown?`Geschatte neggediepte: ${recessDepthMm! / 10} cm. Bakdiepte: 18 cm. De bak steekt volgens deze schatting ${cassetteOutsetMm! / 10} cm vóór de gevel uit.`:'Geen neggediepte opgegeven: hoeveel de bak vóór de gevel uitsteekt, is onbekend. Deze weergave is geen controle of de bak past.');
   const bodyHeight=H-COMPONENT_DIMENSIONS.bottomAllowance-(mode==='IN_DE_DAG'?COMPONENT_DIMENSIONS.cassetteHeight:0);
   const referenceBody=referenceHeight-COMPONENT_DIMENSIONS.bottomAllowance-(referenceMode==='IN_DE_DAG'?COMPONENT_DIMENSIONS.cassetteHeight:0);
   const curtainTextureRows=scaleSource==='masonry-count-60mm-assumption'
     ?Math.max(2,Math.round(bodyHeight/COMPONENT_DIMENSIONS.slatHeight*(623/15)))
     :referenceStatus==='shared'?Math.max(2,Math.round(885*bodyHeight/referenceBody)):885;
   if(curtainTextureRows>12000)throw Error('De hoogteverhouding is te groot voor een betrouwbare preview.');
-  return {faces,...(mode==='IN_DE_DAG'?{clipQuad:quad}:{}),curtainTextureRows,referenceStatus,frameWidthBasis:W,frameHeightBasis:H,scaleSource:known?scaleSource:'unknown',cameraStatus:pose?'assumed':'unavailable',metricStatus:'indicative',dimensions:COMPONENT_DIMENSIONS,notes};
+  return {faces,...(mode==='IN_DE_DAG'?{clipQuad:quad}:{}),...(depthKnown?{recessDepthMm,cassetteOutsetMm}:{}),curtainTextureRows,referenceStatus,frameWidthBasis:W,frameHeightBasis:H,scaleSource:known?scaleSource:'unknown',cameraStatus:pose?'assumed':'unavailable',metricStatus:'indicative',dimensions:COMPONENT_DIMENSIONS,notes};
 }
 
 /** One silhouette overlay, retaining source materials and reference lamella pitch.
@@ -230,6 +240,7 @@ export function renderRolluikComponents(rgb:Buffer,alpha:Buffer,geometry:Compone
   });
   if(right<=left||bottom<=top)return {rgb:Buffer.alloc(3),alpha:Buffer.alloc(1),width:1,height:1,left:0,top:0};
   for(const face of geometry.faces){
+    const faceClip=face.headOnlyClip?clip?.slice(0,1):clip;
     const [x,y,w,sourceHeight]=face.texture,hh=face.name==='curtain'?(geometry.curtainTextureRows??sourceHeight):sourceHeight;
     const crgb=Buffer.alloc(w*hh*3),ca=Buffer.alloc(w*hh);
     for(let yy=0;yy<hh;yy++)for(let xx=0;xx<w;xx++){
@@ -243,7 +254,7 @@ export function renderRolluikComponents(rgb:Buffer,alpha:Buffer,geometry:Compone
     const warped=perspectiveWarpRgba(crgb,ca,w,hh,face.quad,{left,top,right,bottom},options?.filterRgb);
     for(let yy=0;yy<warped.height;yy++)for(let xx=0;xx<warped.width;xx++){
       const dx=warped.offsetX+xx-left,dy=warped.offsetY+yy-top;if(dx<0||dy<0||dx>=width||dy>=height)continue;
-      if(clip?.some(e=>e.a*(dx+left+.5)+e.b*(dy+top+.5)+e.c<0))continue;
+      if(faceClip?.some(e=>e.a*(dx+left+.5)+e.b*(dy+top+.5)+e.c<0))continue;
       const s=(yy*warped.width+xx)*4,d=(dy*width+dx)*4,sa=warped.rgba[s+3]/255,da=out[d+3]/255,a=sa+da*(1-sa);
       if(!a)continue;
       for(let c=0;c<3;c++)out[d+c]=Math.round((warped.rgba[s+c]*sa+out[d+c]*da*(1-sa))/a);

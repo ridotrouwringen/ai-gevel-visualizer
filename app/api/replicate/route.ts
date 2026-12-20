@@ -31,7 +31,7 @@ const GENERATION_CONCURRENCY = 1;
 
 type Selection = Pick<
   MaskShape,
-  "id" | "sequenceNumber" | "type" | "coordinates" | "rasterMasks" | "productType" | "systemColor" | "fabricColor" | "mountingMode"
+  "id" | "sequenceNumber" | "type" | "coordinates" | "rasterMasks" | "productType" | "systemColor" | "fabricColor" | "mountingMode" | "recessDepthMm"
 >;
 type TransferSelection = Omit<Selection, "rasterMasks"> & { rasterMasks?: TransferRasterMask[] };
 
@@ -837,7 +837,7 @@ export async function POST(req: Request) {
         const masonry = await facadeCourseAnalysis(originalBuffer, item.selection.coordinates);
         masonryResults.set(item.selection.id,masonry);
         const hints = masonryScaleHints(masonry);
-        const geometry = rolluikComponentGeometry(frameQuad, item.selection.mountingMode ?? "OP_DE_DAG", width, height, hints, reference);
+        const geometry = rolluikComponentGeometry(frameQuad, item.selection.mountingMode ?? "OP_DE_DAG", width, height, hints, reference, item.selection.recessDepthMm);
         const overlay = renderRolluikComponents(baseRgbProduct, alpha, geometry, width, height, {
           filterRgb: true,
         });
@@ -899,7 +899,8 @@ export async function POST(req: Request) {
 
       // OP DE DAG uses the projected product silhouette, not the frame mask.
       // Preserve the actual visible coverage for foreground restoration as well.
-      const expandsFrame = isDirectRolluik && item.selection.mountingMode !== "IN_DE_DAG";
+      const expandsFrame = isDirectRolluik && (item.selection.mountingMode !== "IN_DE_DAG"
+        || geometryResults.get(item.selection.id)?.faces.some(face=>face.headOnlyClip));
       const productCoverage = isDirectRolluik ? Buffer.alloc(width * height) : null;
       const combinedAlpha = Buffer.alloc(overlayWidth * overlayHeight);
       for (let y = 0; y < overlayHeight; y++) {

@@ -2,7 +2,7 @@ import type { MaskShape } from "@/types/visualizer";
 
 export type GenerationSelection = Pick<
   MaskShape,
-  "id" | "sequenceNumber" | "type" | "coordinates" | "rasterMasks" | "productType" | "systemColor" | "fabricColor"
+  "id" | "sequenceNumber" | "type" | "coordinates" | "rasterMasks" | "productType" | "systemColor" | "fabricColor" | "recessDepthMm"
 >;
 
 export function generationInputError(image: unknown, selections: unknown): string | null {
@@ -10,6 +10,10 @@ export function generationInputError(image: unknown, selections: unknown): strin
     return "Geen afbeelding of selecties gevonden.";
   }
 
+  if(selections.some(value=>value?.recessDepthMm!==undefined &&
+    (typeof value.recessDepthMm!=="number"||!Number.isFinite(value.recessDepthMm)||value.recessDepthMm<0||value.recessDepthMm>500))){
+    return "Een schatting van de neggediepte moet tussen 0 en 50 cm liggen.";
+  }
   const invalid = selections.find((selection) => {
     if (!selection || typeof selection !== "object") return true;
     const value = selection as GenerationSelection;

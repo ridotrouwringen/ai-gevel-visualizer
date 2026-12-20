@@ -16,9 +16,10 @@ export function ProductSelector() {
     activeSystemColor, 
     setActiveSystemColor,
     activeFabricColor,
-    setActiveFabricColor, masks, selectedMaskId, selectMask, removeMask
+    setActiveFabricColor, masks, selectedMaskId, selectMask, removeMask, updateMask
   } = useVisualizerStore();
 
+  const selectedMask=masks.find(mask=>mask.id===selectedMaskId);
   const handleProductChange = (product: ProductType) => {
     setActiveProduct(product);
     if (product === 'ZIPSCREENS') setActiveFabricColor('ANTHRACITE');
@@ -99,6 +100,23 @@ export function ProductSelector() {
           <button type="button" aria-label={`Verwijder kozijn ${index+1}`} onClick={()=>removeMask(mask.id)}>×</button>
         </div>)}
         <button type="button" onClick={()=>selectMask(null)} className="text-sm text-blue-700">Nieuwe selectie</button>
+        {selectedMask?.productType==='ROLLUIKEN'&&selectedMask.mountingMode==='IN_DE_DAG'&&(
+          <div className="space-y-1">
+            <label htmlFor="recess-depth" className="block text-sm font-medium">Geschatte neggediepte (cm, optioneel)</label>
+            <input id="recess-depth" type="number" min="0" max="50" step="0.1" inputMode="decimal"
+              aria-describedby="recess-depth-help" placeholder="Onbekend"
+              className="w-full rounded border border-gray-300 p-2 text-sm"
+              value={selectedMask.recessDepthMm===undefined?'':selectedMask.recessDepthMm/10}
+              onChange={event=>{
+                const cm=event.currentTarget.valueAsNumber;
+                if(event.currentTarget.value===''&&!event.currentTarget.validity.badInput)
+                  updateMask(selectedMask.id,{recessDepthMm:undefined});
+                else if(Number.isFinite(cm)&&cm>=0&&cm<=50)
+                  updateMask(selectedMask.id,{recessDepthMm:Math.round(cm*10)});
+              }}/>
+            <p id="recess-depth-help" className="text-xs text-gray-500">Alleen voor dit kozijn. Laat leeg als de diepte onbekend is.</p>
+          </div>
+        )}
       </div>}
       <div className="mt-auto pt-6 border-t border-gray-100">
         <p className="text-sm text-gray-600">

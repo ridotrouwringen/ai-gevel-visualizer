@@ -88,6 +88,7 @@ export default function Home() {
         type: mask.type,
         coordinates: mask.coordinates,
         mountingMode: mask.mountingMode,
+        recessDepthMm: mask.mountingMode==='IN_DE_DAG'?mask.recessDepthMm:undefined,
         rasterMasks: mask.rasterMasks?.map(packRasterMask)
       }))
     };

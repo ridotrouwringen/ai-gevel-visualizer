@@ -87,3 +87,37 @@ test('outside rail feet are entirely outside the traced opening and flank the wa
   assert.ok(!inside.faces.some(f=>f.name.includes('-wall-')));
  }
 });
+
+test('estimated 7cm recess leaves 11cm of the fixed 18cm box in front, not the rails',()=>{
+ const g=rolluikComponentGeometry(first,'IN_DE_DAG',iw,ih,hints,undefined,70);
+ assert.equal(g.recessDepthMm,70);assert.equal(g.cassetteOutsetMm,110);
+ assert.equal(g.dimensions.cassetteDepth,180);assert.equal(g.dimensions.cassetteHeight,180);assert.equal(g.dimensions.guideDepth,25);
+ assert.equal(face(g,'cassette-front').headOnlyClip,true);
+ assert.ok(g.faces.some(f=>f.name.startsWith('cassette-front-outward-side-')));
+ assert.ok(g.faces.some(f=>f.name.startsWith('cassette-front-recess-side-')));
+ for(const f of g.faces.filter(f=>f.name.includes('guide')))assert.equal(f.headOnlyClip,undefined);
+ const rgb=Buffer.alloc(1264*1090*3,170),alpha=Buffer.alloc(1264*1090,255);
+ const result=renderRolluikComponents(rgb,alpha,g,iw,ih);
+ const insideEdge=(a,b,x,y)=>(b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x);
+ let outside=0;
+ result.alpha.forEach((value,i)=>{
+   if(!value)return;
+   const x=result.left+i%result.width+.5,y=result.top+Math.floor(i/result.width)+.5;
+   assert.ok(insideEdge(first[0],first[1],x,y)>=-1e-8,'the lintel cannot be painted over');
+   if(first.some((p,j)=>insideEdge(p,first[(j+1)%4],x,y)<0))outside++;
+ });
+ assert.ok(outside>0,'the exposed part must not be clipped away at the side of the recess');
+});
+
+test('each recess has an independent estimate; no stand-in or change to wall mounting',()=>{
+ for(const [input,expected] of [[0,180],[100,80],[180,0],[220,0]]){
+   const g=rolluikComponentGeometry(second,'IN_DE_DAG',iw,ih,hints,undefined,input);
+   assert.equal(g.cassetteOutsetMm,expected);
+   assert.equal(Boolean(face(g,'cassette-front').headOnlyClip),expected>0);
+ }
+ const unknown=rolluikComponentGeometry(second,'IN_DE_DAG',iw,ih,hints);
+ assert.equal(unknown.recessDepthMm,undefined);
+ assert.ok(unknown.notes.some(n=>n.includes('uitsteekt, is onbekend')));
+ const wall=rolluikComponentGeometry(second,'OP_DE_DAG',iw,ih,hints,ref);
+ assert.deepEqual(rolluikComponentGeometry(second,'OP_DE_DAG',iw,ih,hints,ref,70),wall);
+});

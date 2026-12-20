@@ -16,7 +16,7 @@ interface VisualizerState {
   setMasonryCheck: (id:string,photo:string,check:SavedMasonryCheck) => void;
   activeMountingMode: MountingMode;
   selectMask: (id: string | null) => void;
-  updateMask: (id: string, patch: Partial<Pick<MaskShape, 'coordinates' | 'rasterMasks' | 'mountingMode' | 'systemColor'>>) => void;
+  updateMask: (id: string, patch: Partial<Pick<MaskShape, 'coordinates' | 'rasterMasks' | 'mountingMode' | 'systemColor' | 'recessDepthMm'>>) => void;
   setActiveMountingMode: (mode: MountingMode) => void;
   
   setOriginalImage: (dataUrl: string) => void;

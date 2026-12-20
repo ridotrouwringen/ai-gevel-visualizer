@@ -28,6 +28,7 @@ export interface MaskShape {
   systemColor: SystemColor;
   fabricColor?: FabricColor;
   mountingMode?: MountingMode;
+  recessDepthMm?: number;
 }
 
 export interface ColorDefinition {
