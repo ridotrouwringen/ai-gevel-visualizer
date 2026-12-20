@@ -18,8 +18,7 @@ test('42 courses set a 2520mm basis: box is 3 courses and slats are 3/4 course i
   assert.equal(g.dimensions.cassetteHeight,180);assert.equal(g.dimensions.cassetteDepth,180);assert.equal(g.dimensions.slatHeight,45);
   const box=g.faces.find(f=>f.name==='cassette-front').quad;
   assert.ok(Math.abs((box[3].y-box[0].y)/(quad[3].y-quad[0].y)-3/42)<1e-10);
-  if(mode==='IN_DE_DAG')assert.ok(Math.abs((box[0].y-quad[0].y)/(quad[3].y-quad[0].y)-25/2520)<1e-10);
-  const body=2520-45-(mode==='IN_DE_DAG'?180+25:0);
+  const body=2520-45-(mode==='IN_DE_DAG'?180:0);
   assert.ok(Math.abs(g.curtainTextureRows-body/45*(623/15))<=.5);
   assert.equal(g.scaleSource,'masonry-count-60mm-assumption');
  }
@@ -40,7 +39,7 @@ test('an uncounted reference cannot overwrite a counted selection; a counted pla
  assert.ok(Math.abs(g.frameHeightBasis-3780)<1e-9);assert.equal(g.referenceStatus,'shared');
  const box=g.faces.find(f=>f.name==='cassette-front').quad;
  assert.ok(Math.abs(box[3].y-box[0].y-36)<1e-8);
- assert.ok(Math.abs(g.curtainTextureRows-(3780-250)/45*(623/15))<=.5);
+ assert.ok(Math.abs(g.curtainTextureRows-(3780-225)/45*(623/15))<=.5);
 });
 
 test('the shared real-photo analysis deduplicates calls and produces exactly the count used for scale',async()=>{

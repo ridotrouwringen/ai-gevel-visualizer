@@ -10,7 +10,7 @@ export const COMPONENT_DIMENSIONS = { cassetteHeight:180, cassetteDepth:180, gui
 type XYZ = [number,number,number];
 type Face = { name:string; quad:Point[]; texture:[number,number,number,number]; shade?:number };
 export type ComponentGeometry = {
-  faces:Face[]; frameWidthBasis:number; frameHeightBasis:number;
+  faces:Face[]; clipQuad?:Point[]; frameWidthBasis:number; frameHeightBasis:number;
   scaleSource:MetricHints['scaleSource']; cameraStatus:'assumed'|'unavailable'; metricStatus:'indicative';
   dimensions:typeof COMPONENT_DIMENSIONS; notes:string[]; curtainTextureRows?:number; referenceStatus?:'shared'|'separate-plane'|'unscaled';
 };
@@ -65,11 +65,6 @@ function indicativeDepthDirection(points:Point[],iw:number,ih:number){
   const factor=Math.min(1,MAX_INDICATIVE_DEPTH_PER_HEIGHT/size);
   return {x:dx*factor,y:dy*factor};
 }
-
-// Leave the photographed reveal visible when fitting inside the opening.
-// This is an indicative inset, not a measured reveal or ordering clearance.
-const insideTopInset=(H:number)=>Math.min(25,.035*H);
-const insideSideInset=(W:number)=>Math.min(37.5,.075*W);
 
 export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:number,ih:number,hints:MetricHints,reference?:{quad:Point[];hints:MetricHints;mountingMode:MountingMode}):ComponentGeometry{
   if(mode!=='OP_DE_DAG'&&mode!=='IN_DE_DAG')throw Error('Ongeldige montagemethode.');
@@ -128,32 +123,34 @@ export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:numbe
     const add=(name:string,points:XYZ[],texture:Face['texture'],shade?:number)=>faces.push({name,quad:points.map(P),texture,...(shade===undefined?{}:{shade})});
     const inside=mode==='IN_DE_DAG',g=COMPONENT_DIMENSIONS.guideWidth,b=COMPONENT_DIMENSIONS.bottomAllowance,box=COMPONENT_DIMENSIONS.cassetteHeight;
     if(inside){
-      const inset=insideSideInset(W),top=insideTopInset(H),guideTop=top+box;
-      // No wall plane is extruded here. The 25 mm guide gets modest local
-      // relief across the frame, leaving the original jamb visible even on
-      // the camera-facing side. The lintel never serves as a mounting plane.
+      // The traced opening is the front occlusion boundary. Mount the
+      // assembly inside it, without shrinking the aperture or faking a
+      // top gap. The product keeps its depth even when partly hidden.
       const direction=indicativeDepthDirection(quad,iw,ih);
-      const rawShift=(direction?.x??0)*COMPONENT_DIMENSIONS.guideDepth;
-      const shift=Math.sign(rawShift)*Math.min(Math.abs(rawShift),inset/3);
-      // The near reveal is visible in an oblique view. Do not invent a
-      // matching strip of uncovered glass on the far side of the window.
-      const farInset=Math.min(5,inset/4);
-      const left=shift>0?farInset:inset,right=W-(shift<0?farInset:inset);
-      add('curtain',rect(left+g,guideTop,right-g,H-b),[76,150,1111,885]);
-      add('bottom',rect(left+g,H-b,right-g,H),[76,1035,1111,54]);
-      const rail=(name:string,x0:number,x1:number,texture:Face['texture'])=>{
-        const back=rect(x0,guideTop,x1,H);
-        add(`${name}-frame-foot`,back,texture,.86);
-        if(Math.abs(shift)>1e-6){
-          const x=shift>0?x0:x1;
-          add(`${name}-recess-side`,rect(Math.min(x,x+shift),guideTop,Math.max(x,x+shift),H),[texture[0]+7,texture[1],16,texture[3]],.8);
-        }
-        add(name,rect(x0+shift,guideTop,x1+shift,H),texture,1);
+      const projectInside=(p:XYZ)=>{
+        const wall=planar(p),d=screenH/H*p[2];
+        return direction?{x:wall.x+d*direction.x,y:wall.y+d*direction.y}:wall;
       };
-      rail('left-guide',left,left+g,[36,173,30,887]);
-      rail('right-guide',right-g,right,[1200,173,30,887]);
-      const seatLeft=left+Math.min(0,shift),seatRight=right+Math.max(0,shift);
-      add('cassette-front',rect(seatLeft,top,seatRight,guideTop),[0,0,1264,150]);
+      const part=(name:string,points:XYZ[],texture:Face['texture'],shade?:number)=>{
+        faces.push({name,quad:points.map(projectInside),texture,...(shade===undefined?{}:{shade})});
+      };
+      const z=-COMPONENT_DIMENSIONS.guideDepth;
+      const prism=(name:string,front:XYZ[],thickness:number,texture:Face['texture'],side:Face['texture'],opaque:boolean)=>{
+        const back=front.map(([x,y,d])=>[x,y,d-thickness] as XYZ);
+        if(direction){
+          for(const [i,j,tone] of [[0,1,1.08],[1,2,.80],[2,3,.68],[3,0,.86]]){
+            const points=[back[i],back[j],front[j],front[i]],q=points.map(projectInside);
+            const area=q.reduce((sum,p,k)=>sum+p.x*q[(k+1)%4].y-p.y*q[(k+1)%4].x,0)/2;
+            if(area>.1)part(`${name}-recess-side-${i}`,points,side,tone);
+          }
+        }
+        part(name,front,texture,opaque?1:undefined);
+      };
+      part('curtain',rect(g,box,W-g,H-b,z),[76,150,1111,885]);
+      part('bottom',rect(g,H-b,W-g,H,z),[76,1035,1111,54]);
+      prism('left-guide',rect(0,box,g,H,z),COMPONENT_DIMENSIONS.guideDepth,[36,173,30,887],[43,173,16,887],true);
+      prism('right-guide',rect(W-g,box,W,H,z),COMPONENT_DIMENSIONS.guideDepth,[1200,173,30,887],[1207,173,16,887],true);
+      prism('cassette-front',rect(0,0,W,box,z),COMPONENT_DIMENSIONS.cassetteDepth,[0,0,1264,150],[600,95,16,16],false);
       return faces;
     }
     const x0=0,x1=W,y0=0;
@@ -205,14 +202,14 @@ export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:numbe
     if(faces.some(f=>f.quad.some(p=>Math.abs(p.x)>iw*4||Math.abs(p.y)>ih*4)))throw Error('Onveilige projectie.');
   }catch{pose=null;depthRendered=false;W=H*screenW/screenH;faces=make(false);}
   if(mode==='OP_DE_DAG')notes.push(depthRendered?(reliefDirection?'Bak en geleiders liggen op het metselwerk. De getoonde diepte is indicatief (productmaten: 180 mm bak, 25 mm geleiders).':'Geleiders steken 25 mm uit vanaf het metselwerk; de zijkanten volgen het cameraperspectief.'):'De diepte van de kast en geleiders kan bij deze foto niet betrouwbaar worden geprojecteerd en is vlak weergegeven.');
-  if(mode==='IN_DE_DAG')notes.push('De bak zit boven in het kozijn, onder de latei. De geleiders blijven op het kozijn en de negge blijft zichtbaar. De getoonde diepte is indicatief.');
-  const bodyHeight=H-COMPONENT_DIMENSIONS.bottomAllowance-(mode==='IN_DE_DAG'?COMPONENT_DIMENSIONS.cassetteHeight+insideTopInset(H):0);
-  const referenceBody=referenceHeight-COMPONENT_DIMENSIONS.bottomAllowance-(referenceMode==='IN_DE_DAG'?COMPONENT_DIMENSIONS.cassetteHeight+(mode==='IN_DE_DAG'?insideTopInset(referenceHeight):0):0);
+  if(mode==='IN_DE_DAG')notes.push('De bak (180 mm hoog en diep) sluit boven aan in de negge. De geleiders zijn 25 mm diep. De muur en latei dekken het product waar nodig af; de werkelijke negge- en fotomaten zijn niet vastgesteld.');
+  const bodyHeight=H-COMPONENT_DIMENSIONS.bottomAllowance-(mode==='IN_DE_DAG'?COMPONENT_DIMENSIONS.cassetteHeight:0);
+  const referenceBody=referenceHeight-COMPONENT_DIMENSIONS.bottomAllowance-(referenceMode==='IN_DE_DAG'?COMPONENT_DIMENSIONS.cassetteHeight:0);
   const curtainTextureRows=scaleSource==='masonry-count-60mm-assumption'
     ?Math.max(2,Math.round(bodyHeight/COMPONENT_DIMENSIONS.slatHeight*(623/15)))
     :referenceStatus==='shared'?Math.max(2,Math.round(885*bodyHeight/referenceBody)):885;
   if(curtainTextureRows>12000)throw Error('De hoogteverhouding is te groot voor een betrouwbare preview.');
-  return {faces,curtainTextureRows,referenceStatus,frameWidthBasis:W,frameHeightBasis:H,scaleSource:known?scaleSource:'unknown',cameraStatus:pose?'assumed':'unavailable',metricStatus:'indicative',dimensions:COMPONENT_DIMENSIONS,notes};
+  return {faces,...(mode==='IN_DE_DAG'?{clipQuad:quad}:{}),curtainTextureRows,referenceStatus,frameWidthBasis:W,frameHeightBasis:H,scaleSource:known?scaleSource:'unknown',cameraStatus:pose?'assumed':'unavailable',metricStatus:'indicative',dimensions:COMPONENT_DIMENSIONS,notes};
 }
 
 /** One silhouette overlay, retaining source materials and reference lamella pitch.
@@ -225,6 +222,12 @@ export function renderRolluikComponents(rgb:Buffer,alpha:Buffer,geometry:Compone
   const left=Math.max(0,Math.floor(Math.min(...all.map(p=>p.x)))),top=Math.max(0,Math.floor(Math.min(...all.map(p=>p.y))));
   const right=Math.min(iw,Math.ceil(Math.max(...all.map(p=>p.x)))+1),bottom=Math.min(ih,Math.ceil(Math.max(...all.map(p=>p.y)))+1);
   const width=Math.max(1,right-left),height=Math.max(1,bottom-top),out=Buffer.alloc(width*height*4);
+  // The actual aperture cuts the render, not the physical parts. Keeping the
+  // true extruded faces lets the wall hide the near profile naturally.
+  const clip=geometry.clipQuad?.map((p,i,q)=>{
+    const next=q[(i+1)%q.length],x=next.x-p.x,y=next.y-p.y;
+    return {a:-y,b:x,c:y*p.x-x*p.y};
+  });
   if(right<=left||bottom<=top)return {rgb:Buffer.alloc(3),alpha:Buffer.alloc(1),width:1,height:1,left:0,top:0};
   for(const face of geometry.faces){
     const [x,y,w,sourceHeight]=face.texture,hh=face.name==='curtain'?(geometry.curtainTextureRows??sourceHeight):sourceHeight;
@@ -240,6 +243,7 @@ export function renderRolluikComponents(rgb:Buffer,alpha:Buffer,geometry:Compone
     const warped=perspectiveWarpRgba(crgb,ca,w,hh,face.quad,{left,top,right,bottom},options?.filterRgb);
     for(let yy=0;yy<warped.height;yy++)for(let xx=0;xx<warped.width;xx++){
       const dx=warped.offsetX+xx-left,dy=warped.offsetY+yy-top;if(dx<0||dy<0||dx>=width||dy>=height)continue;
+      if(clip?.some(e=>e.a*(dx+left+.5)+e.b*(dy+top+.5)+e.c<0))continue;
       const s=(yy*warped.width+xx)*4,d=(dy*width+dx)*4,sa=warped.rgba[s+3]/255,da=out[d+3]/255,a=sa+da*(1-sa);
       if(!a)continue;
       for(let c=0;c<3;c++)out[d+c]=Math.round((warped.rgba[s+c]*sa+out[d+c]*da*(1-sa))/a);

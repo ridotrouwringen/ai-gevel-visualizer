@@ -40,17 +40,16 @@ test('guide extrusion keeps the wall anchors, curtain, bottom rail and 180mm box
  }
 });
 
-test('IN_DE_DAG seats 25 mm guide profiles on the frame and leaves the reveal clear',()=>{
+test('IN_DE_DAG uses full 180mm box depth and 25mm guide depth behind the aperture',()=>{
+ const delta=(side)=>[side.quad[3].x-side.quad[0].x,side.quad[3].y-side.quad[0].y];
  for(const yaw of [-.4,.4]){
-  const {P,quad}=fixture(yaw,.25),g=rolluikComponentGeometry(quad,'IN_DE_DAG',iw,ih,hints);
-  const left=g.faces.find(f=>f.name==='left-guide-frame-foot');
-  const right=g.faces.find(f=>f.name==='right-guide-frame-foot');
-  const farOnLeft=g.faces.find(f=>f.name==='left-guide').quad[0].x>left.quad[0].x;
-  const L=farOnLeft?5:37.5,R=W-(farOnLeft?37.5:5);
-  close(left.quad,[[L,205,0],[L+50,205,0],[L+50,H,0],[L,H,0]].map(P));
-  close(right.quad,[[R-50,205,0],[R,205,0],[R,H,0],[R-50,H,0]].map(P));
-  assert.equal(g.dimensions.guideDepth,25);
-  assert.ok(g.faces.some(f=>f.name==='right-guide-recess-side'));
+  const {quad}=fixture(yaw,.25),g=rolluikComponentGeometry(quad,'IN_DE_DAG',iw,ih,hints);
+  assert.deepEqual(g.clipQuad,quad);
+  assert.equal(g.dimensions.guideDepth,25);assert.equal(g.dimensions.cassetteDepth,180);
+  const c=g.faces.find(f=>f.name.startsWith('cassette-front-recess-side'));
+  const r=g.faces.find(f=>f.name.startsWith('right-guide-recess-side'));
+  assert.ok(c&&r,'cropping to the aperture must not flatten the cabinet or guides');
+  delta(c).forEach((value,i)=>assert.ok(Math.abs(value-delta(r)[i]*180/25)<1e-7));
   assert.ok(!g.faces.some(f=>f.name==='cassette-side'||f.name.includes('-wall-')));
  }
 });

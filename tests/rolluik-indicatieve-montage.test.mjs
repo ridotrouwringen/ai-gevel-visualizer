@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {rolluikComponentGeometry} from '../.test-build/lib/rolluik-components.js';
+import {rolluikComponentGeometry,renderRolluikComponents} from '../.test-build/lib/rolluik-components.js';
 import {unitQuadHomography,projectHomography} from '../.test-build/lib/perspective-warp.js';
 
 const iw=3200,ih=1802;
@@ -42,22 +42,30 @@ test('outside shutter on adjacent unmeasured windows has restrained, matching wa
  assert.ok(directions[0].x*directions[1].x+directions[0].y*directions[1].y>.96,'visible depth should run the same way across the two windows');
 });
 
-test('on each photographed window the inset keeps the lintel and both jambs clear',()=>{
+test('for both oblique windows the recess hides the far rail without painting the lintel or jamb',()=>{
+ const rgb=Buffer.alloc(1264*1090*3,170),alpha=Buffer.alloc(1264*1090,255);
  for(const q of [first,second]){
-  const g=rolluikComponentGeometry(q,'IN_DE_DAG',iw,ih,hints),W=g.frameWidthBasis,H=g.frameHeightBasis,wall=wallFrame(q,g);
-  const cap=face(g,'cassette-front'), guides=[face(g,'left-guide-frame-foot'),face(g,'right-guide-frame-foot')];
-  close(guides[0].quad[0],wall(5,205));close(guides[0].quad[3],wall(5,H));
-  close(guides[1].quad[1],wall(W-37.5,205));close(guides[1].quad[2],wall(W-37.5,H));
-  for(let i=0;i<4;i++){
-   const a=q[i],b=q[(i+1)%4];
-   const dist=p=>((b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x))/Math.hypot(b.x-a.x,b.y-a.y);
-   for(const p of g.faces.flatMap(f=>f.quad))assert.ok(dist(p)>=-1e-7);
-   if(i!==2)for(const p of cap.quad)assert.ok(dist(p)>(i===3?.1:.5),'the box stays below the lintel and clear of the jamb');
-   if(i===1)for(const p of face(g,'right-guide').quad)assert.ok(dist(p)>.5,'the right side of the original reveal remains visible');
-  }
-  assert.ok(g.faces.some(f=>f.name==='right-guide-recess-side'));
-  assert.ok(size(vec(face(g,'left-guide-frame-foot').quad[0],wall(0,205)))<size(vec(face(g,'right-guide-frame-foot').quad[1],wall(W,205))), 'only a small strip is reserved on the far side');
-  assert.ok(!g.faces.some(f=>f.name==='cassette-side'||f.name.includes('-wall-')));
+  const g=rolluikComponentGeometry(q,'IN_DE_DAG',iw,ih,hints),W=g.frameWidthBasis,wall=wallFrame(q,g);
+  const cap=face(g,'cassette-front'), guides=[face(g,'left-guide'),face(g,'right-guide')];
+  // Recover the common recessed displacement. Without parallax the box
+  // starts at y=0 and the tracks at y=180, all at full opening width.
+  const shift=vec(cap.quad[0],wall(0,0));
+  close(vec(cap.quad[1],wall(W,0)),shift);
+  close(vec(cap.quad[3],wall(0,180)),shift);
+  close(vec(guides[0].quad[0],wall(0,180)),shift);
+  close(vec(guides[1].quad[1],wall(W,180)),shift);
+  const leftEdge=q[3],leftTop=q[0],rightEdge=q[1],rightBottom=q[2];
+  const inner=(a,b,p)=>((b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x))/Math.hypot(b.x-a.x,b.y-a.y);
+  assert.ok(inner(leftEdge,leftTop,guides[0].quad[0])<0,'the far rail is partly occluded');
+  assert.ok(inner(rightEdge,rightBottom,guides[1].quad[1])>0,'the original wall stays visible on the near side');
+  const rendered=renderRolluikComponents(rgb,alpha,g,iw,ih);
+  let count=0;
+  rendered.alpha.forEach((value,i)=>{
+   if(!value)return;count++;
+   const p={x:rendered.left+i%rendered.width+.5,y:rendered.top+Math.floor(i/rendered.width)+.5};
+   for(let j=0;j<4;j++)assert.ok(inner(q[j],q[(j+1)%4],p)>=-1e-7,'no product pixel outside the opening');
+  });
+  assert.ok(count>0);
  }
 });
 
