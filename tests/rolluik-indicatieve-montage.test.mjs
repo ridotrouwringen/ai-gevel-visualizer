@@ -42,14 +42,22 @@ test('outside shutter on adjacent unmeasured windows has restrained, matching wa
  assert.ok(directions[0].x*directions[1].x+directions[0].y*directions[1].y>.96,'visible depth should run the same way across the two windows');
 });
 
-test('inside mounting stays within the recess on the same pair of windows',()=>{
+test('on each photographed window the inset keeps the lintel and both jambs clear',()=>{
  for(const q of [first,second]){
   const g=rolluikComponentGeometry(q,'IN_DE_DAG',iw,ih,hints),W=g.frameWidthBasis,H=g.frameHeightBasis,wall=wallFrame(q,g);
-  const cap=face(g,'cassette-front'), guides=[face(g,'left-guide'),face(g,'right-guide')];
-  close(cap.quad[0],q[0]);close(cap.quad[1],q[1]);close(cap.quad[3],wall(0,180));
-  close(guides[0].quad[0],wall(0,180));close(guides[0].quad[3],q[3]);
-  close(guides[1].quad[1],wall(W,180));close(guides[1].quad[2],q[2]);
-  assert.ok(!g.faces.some(f=>f.name.includes('-side')));
+  const cap=face(g,'cassette-front'), guides=[face(g,'left-guide-frame-foot'),face(g,'right-guide-frame-foot')];
+  close(guides[0].quad[0],wall(5,205));close(guides[0].quad[3],wall(5,H));
+  close(guides[1].quad[1],wall(W-37.5,205));close(guides[1].quad[2],wall(W-37.5,H));
+  for(let i=0;i<4;i++){
+   const a=q[i],b=q[(i+1)%4];
+   const dist=p=>((b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x))/Math.hypot(b.x-a.x,b.y-a.y);
+   for(const p of g.faces.flatMap(f=>f.quad))assert.ok(dist(p)>=-1e-7);
+   if(i!==2)for(const p of cap.quad)assert.ok(dist(p)>(i===3?.1:.5),'the box stays below the lintel and clear of the jamb');
+   if(i===1)for(const p of face(g,'right-guide').quad)assert.ok(dist(p)>.5,'the right side of the original reveal remains visible');
+  }
+  assert.ok(g.faces.some(f=>f.name==='right-guide-recess-side'));
+  assert.ok(size(vec(face(g,'left-guide-frame-foot').quad[0],wall(0,205)))<size(vec(face(g,'right-guide-frame-foot').quad[1],wall(W,205))), 'only a small strip is reserved on the far side');
+  assert.ok(!g.faces.some(f=>f.name==='cassette-side'||f.name.includes('-wall-')));
  }
 });
 

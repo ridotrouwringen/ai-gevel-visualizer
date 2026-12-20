@@ -15,11 +15,11 @@ test('five equal shutters and one wider/taller shutter retain cassette and guide
   const box=g.faces.find(f=>f.name==='cassette-front').quad,guide=g.faces.find(f=>f.name==='left-guide').quad;
   assert.ok(Math.abs(box[3].y-box[0].y-36)<1e-8);assert.ok(Math.abs(guide[1].x-guide[0].x-10)<1e-8);
   const curtain=g.faces.find(f=>f.name==='curtain').quad;
-  assert.ok(Math.abs((curtain[3].y-curtain[0].y)/g.curtainTextureRows-255/885)<.001);
+  assert.ok(Math.abs((curtain[3].y-curtain[0].y)/g.curtainTextureRows-250/885)<.001);
  }
  assert.equal(results[0].curtainTextureRows,885);assert.ok(results[5].curtainTextureRows>results[0].curtainTextureRows*2);
 });
-test('the approved first IN DE DAG product retains exactly its geometry and texture rows',()=>{
+test('retaining the first IN DE DAG window as reference does not change its geometry or texture rows',()=>{
  const before=rolluikComponentGeometry(referenceQuad,'IN_DE_DAG',2000,1000,none),after=rolluikComponentGeometry(referenceQuad,'IN_DE_DAG',2000,1000,none,ref);
  assert.deepEqual(after.faces,before.faces);assert.equal(after.curtainTextureRows,885);
 });

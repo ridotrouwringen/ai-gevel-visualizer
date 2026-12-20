@@ -40,11 +40,19 @@ test('guide extrusion keeps the wall anchors, curtain, bottom rail and 180mm box
  }
 });
 
-test('IN_DE_DAG retains its original front-plane guide geometry without added side faces',()=>{
- const {P,quad}=fixture(-.4,.25),g=rolluikComponentGeometry(quad,'IN_DE_DAG',iw,ih,hints);
- close(g.faces.find(f=>f.name==='left-guide').quad,[[0,180,0],[50,180,0],[50,H,0],[0,H,0]].map(P));
- close(g.faces.find(f=>f.name==='right-guide').quad,[[W-50,180,0],[W,180,0],[W,H,0],[W-50,H,0]].map(P));
- assert.ok(!g.faces.some(f=>f.name.includes('-guide-side-')));
+test('IN_DE_DAG seats 25 mm guide profiles on the frame and leaves the reveal clear',()=>{
+ for(const yaw of [-.4,.4]){
+  const {P,quad}=fixture(yaw,.25),g=rolluikComponentGeometry(quad,'IN_DE_DAG',iw,ih,hints);
+  const left=g.faces.find(f=>f.name==='left-guide-frame-foot');
+  const right=g.faces.find(f=>f.name==='right-guide-frame-foot');
+  const farOnLeft=g.faces.find(f=>f.name==='left-guide').quad[0].x>left.quad[0].x;
+  const L=farOnLeft?5:37.5,R=W-(farOnLeft?37.5:5);
+  close(left.quad,[[L,205,0],[L+50,205,0],[L+50,H,0],[L,H,0]].map(P));
+  close(right.quad,[[R-50,205,0],[R,205,0],[R,H,0],[R-50,H,0]].map(P));
+  assert.equal(g.dimensions.guideDepth,25);
+  assert.ok(g.faces.some(f=>f.name==='right-guide-recess-side'));
+  assert.ok(!g.faces.some(f=>f.name==='cassette-side'||f.name.includes('-wall-')));
+ }
 });
 
 test('unavailable camera gives flat guides and an explicit fallback, never a fabricated screen offset',()=>{

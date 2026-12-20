@@ -66,6 +66,11 @@ function indicativeDepthDirection(points:Point[],iw:number,ih:number){
   return {x:dx*factor,y:dy*factor};
 }
 
+// Leave the photographed reveal visible when fitting inside the opening.
+// This is an indicative inset, not a measured reveal or ordering clearance.
+const insideTopInset=(H:number)=>Math.min(25,.035*H);
+const insideSideInset=(W:number)=>Math.min(37.5,.075*W);
+
 export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:number,ih:number,hints:MetricHints,reference?:{quad:Point[];hints:MetricHints;mountingMode:MountingMode}):ComponentGeometry{
   if(mode!=='OP_DE_DAG'&&mode!=='IN_DE_DAG')throw Error('Ongeldige montagemethode.');
   if(quad.length!==4||quad.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))throw Error('Vier geldige kozijnpunten vereist.');
@@ -122,7 +127,36 @@ export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:numbe
     const faces:Face[]=[],P=depth?(reliefDirection?projectRelief:pose?.project??planar):planar;
     const add=(name:string,points:XYZ[],texture:Face['texture'],shade?:number)=>faces.push({name,quad:points.map(P),texture,...(shade===undefined?{}:{shade})});
     const inside=mode==='IN_DE_DAG',g=COMPONENT_DIMENSIONS.guideWidth,b=COMPONENT_DIMENSIONS.bottomAllowance,box=COMPONENT_DIMENSIONS.cassetteHeight;
-    const x0=inside?g:0,x1=inside?W-g:W,y0=inside?box:0;
+    if(inside){
+      const inset=insideSideInset(W),top=insideTopInset(H),guideTop=top+box;
+      // No wall plane is extruded here. The 25 mm guide gets modest local
+      // relief across the frame, leaving the original jamb visible even on
+      // the camera-facing side. The lintel never serves as a mounting plane.
+      const direction=indicativeDepthDirection(quad,iw,ih);
+      const rawShift=(direction?.x??0)*COMPONENT_DIMENSIONS.guideDepth;
+      const shift=Math.sign(rawShift)*Math.min(Math.abs(rawShift),inset/3);
+      // The near reveal is visible in an oblique view. Do not invent a
+      // matching strip of uncovered glass on the far side of the window.
+      const farInset=Math.min(5,inset/4);
+      const left=shift>0?farInset:inset,right=W-(shift<0?farInset:inset);
+      add('curtain',rect(left+g,guideTop,right-g,H-b),[76,150,1111,885]);
+      add('bottom',rect(left+g,H-b,right-g,H),[76,1035,1111,54]);
+      const rail=(name:string,x0:number,x1:number,texture:Face['texture'])=>{
+        const back=rect(x0,guideTop,x1,H);
+        add(`${name}-frame-foot`,back,texture,.86);
+        if(Math.abs(shift)>1e-6){
+          const x=shift>0?x0:x1;
+          add(`${name}-recess-side`,rect(Math.min(x,x+shift),guideTop,Math.max(x,x+shift),H),[texture[0]+7,texture[1],16,texture[3]],.8);
+        }
+        add(name,rect(x0+shift,guideTop,x1+shift,H),texture,1);
+      };
+      rail('left-guide',left,left+g,[36,173,30,887]);
+      rail('right-guide',right-g,right,[1200,173,30,887]);
+      const seatLeft=left+Math.min(0,shift),seatRight=right+Math.max(0,shift);
+      add('cassette-front',rect(seatLeft,top,seatRight,guideTop),[0,0,1264,150]);
+      return faces;
+    }
+    const x0=0,x1=W,y0=0;
     add('curtain',rect(x0,y0,x1,H-b),[76,150,1111,885]);
     add('bottom',rect(x0,H-b,x1,H),[76,1035,1111,54]);
     // Both rail feet and the cassette use the same outer wall anchors.
@@ -171,9 +205,9 @@ export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:numbe
     if(faces.some(f=>f.quad.some(p=>Math.abs(p.x)>iw*4||Math.abs(p.y)>ih*4)))throw Error('Onveilige projectie.');
   }catch{pose=null;depthRendered=false;W=H*screenW/screenH;faces=make(false);}
   if(mode==='OP_DE_DAG')notes.push(depthRendered?(reliefDirection?'Bak en geleiders liggen op het metselwerk. De getoonde diepte is indicatief (productmaten: 180 mm bak, 25 mm geleiders).':'Geleiders steken 25 mm uit vanaf het metselwerk; de zijkanten volgen het cameraperspectief.'):'De diepte van de kast en geleiders kan bij deze foto niet betrouwbaar worden geprojecteerd en is vlak weergegeven.');
-  if(mode==='IN_DE_DAG')notes.push('De werkelijke diepte van de negge is niet uit de foto vastgesteld.');
-  const bodyHeight=H-COMPONENT_DIMENSIONS.bottomAllowance-(mode==='IN_DE_DAG'?COMPONENT_DIMENSIONS.cassetteHeight:0);
-  const referenceBody=referenceHeight-COMPONENT_DIMENSIONS.bottomAllowance-(referenceMode==='IN_DE_DAG'?COMPONENT_DIMENSIONS.cassetteHeight:0);
+  if(mode==='IN_DE_DAG')notes.push('De bak zit boven in het kozijn, onder de latei. De geleiders blijven op het kozijn en de negge blijft zichtbaar. De getoonde diepte is indicatief.');
+  const bodyHeight=H-COMPONENT_DIMENSIONS.bottomAllowance-(mode==='IN_DE_DAG'?COMPONENT_DIMENSIONS.cassetteHeight+insideTopInset(H):0);
+  const referenceBody=referenceHeight-COMPONENT_DIMENSIONS.bottomAllowance-(referenceMode==='IN_DE_DAG'?COMPONENT_DIMENSIONS.cassetteHeight+(mode==='IN_DE_DAG'?insideTopInset(referenceHeight):0):0);
   const curtainTextureRows=scaleSource==='masonry-count-60mm-assumption'
     ?Math.max(2,Math.round(bodyHeight/COMPONENT_DIMENSIONS.slatHeight*(623/15)))
     :referenceStatus==='shared'?Math.max(2,Math.round(885*bodyHeight/referenceBody)):885;
