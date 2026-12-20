@@ -125,23 +125,36 @@ export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:numbe
     const x0=inside?g:0,x1=inside?W-g:W,y0=inside?box:0;
     add('curtain',rect(x0,y0,x1,H-b),[76,150,1111,885]);
     add('bottom',rect(x0,H-b,x1,H),[76,1035,1111,54]);
+    // Both rail feet and the cassette use the same outer wall anchors.
+    // These are the rail's 50 mm outside the opening, not an inset into it.
+    const outerLeft=inside?0:-g,outerRight=inside?W:W+g;
     const guide=(name:string,left:number,right:number,texture:Face['texture'])=>{
       const back=rect(left,y0,right,H),front=back.map(p=>[p[0],p[1],COMPONENT_DIMENSIONS.guideDepth] as XYZ);
+      // The supplied product photo has transparent outer edges and dark
+      // recess pixels in the old guide crops. Use the actual metal strip
+      // for wall-mounted rails, with a solid footprint under the front.
+      const surface:Face['texture']=inside?texture:[name==='left-guide'?36:1200,173,30,887];
+      if(!inside)add(`${name}-wall-foot`,back,surface,.84);
       if(depth&&!inside){
         // Outward extrusion from the wall. Positive projected winding selects
         // only camera-facing sides; hidden prism faces must not paint the curtain.
         for(const [i,j,tone] of [[0,1,1.08],[1,2,.78],[2,3,.68],[3,0,.86]]){
           const points=[back[i],back[j],front[j],front[i]],q=points.map(P);
           const signedArea=q.reduce((sum,p,k)=>sum+p.x*q[(k+1)%4].y-p.y*q[(k+1)%4].x,0)/2;
-          if(signedArea>.1)add(`${name}-side-${i}`,points,[texture[0]+Math.floor((texture[2]-16)/2),texture[1],16,texture[3]],tone);
+          if(signedArea>.1)add(`${name}-side-${i}`,points,[surface[0]+Math.floor((surface[2]-16)/2),surface[1],16,surface[3]],tone);
         }
       }
-      add(name,depth&&!inside?front:back,texture);
+      add(name,depth&&!inside?front:back,surface,inside?undefined:1);
     };
-    guide('left-guide',inside?0:-g,inside?g:0,[24,150,52,940]);
-    guide('right-guide',inside?W-g:W,inside?W:W+g,[1187,150,52,940]);
-    const back=rect(inside?0:-g,inside?0:-box,inside?W:W+g,inside?box:0);
+    guide('left-guide',outerLeft,inside?g:0,[24,150,52,940]);
+    guide('right-guide',inside?W-g:W,outerRight,[1187,150,52,940]);
+    const back=rect(outerLeft,inside?0:-box,outerRight,inside?box:0);
     const front=back.map(p=>[p[0],p[1],inside?0:COMPONENT_DIMENSIONS.cassetteDepth] as XYZ);
+    if(!inside){
+      // A narrow solid return at the back joins both rails to the casing
+      // even when a transparent antialiased edge from the asset overlaps it.
+      add('cassette-wall-return',rect(outerLeft,-8,outerRight,0),[600,95,16,16],.77);
+    }
     if(depth&&!inside){
       for(const [i,j,tone] of [[0,1,1.12],[1,2,.82],[2,3,.65],[3,0,.92]]){
         const points=[back[i],back[j],front[j],front[i]],q=points.map(P);

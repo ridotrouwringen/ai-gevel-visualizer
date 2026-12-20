@@ -52,3 +52,22 @@ test('inside mounting stays within the recess on the same pair of windows',()=>{
   assert.ok(!g.faces.some(f=>f.name.includes('-side')));
  }
 });
+
+test('outside rail feet are entirely outside the traced opening and flank the wall return of the box',()=>{
+ for(const q of [first,second]){
+  const g=rolluikComponentGeometry(q,mount,iw,ih,hints,ref), W=g.frameWidthBasis,H=g.frameHeightBasis,wall=wallFrame(q,g);
+  const left=face(g,'left-guide-wall-foot'),right=face(g,'right-guide-wall-foot'),back=face(g,'cassette-wall-return'),cap=face(g,'cassette-front');
+  const expectedLeft=[wall(-50,0),q[0],q[3],wall(-50,H)];
+  const expectedRight=[q[1],wall(W+50,0),wall(W+50,H),q[2]];
+  left.quad.forEach((p,i)=>close(p,expectedLeft[i]));
+  right.quad.forEach((p,i)=>close(p,expectedRight[i]));
+  close(back.quad[3],left.quad[0]);close(back.quad[2],right.quad[1]);
+  assert.ok(left.shade>0&&right.shade>0&&back.shade>0);
+  assert.equal(face(g,'left-guide').shade,1);
+  assert.equal(face(g,'right-guide').shade,1);
+  // Same width in the wall and front projection; no extra unsupported cap width.
+  close(vec(cap.quad[2],cap.quad[3]),vec(right.quad[1],left.quad[0]));
+  const inside=rolluikComponentGeometry(q,'IN_DE_DAG',iw,ih,hints);
+  assert.ok(!inside.faces.some(f=>f.name.includes('-wall-')));
+ }
+});
