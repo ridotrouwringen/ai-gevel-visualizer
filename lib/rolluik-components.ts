@@ -8,7 +8,7 @@ import type { MountingMode } from '../types/visualizer';
 // its 45mm visual allowance is not an approved manufacturing specification.
 export const COMPONENT_DIMENSIONS = { cassetteHeight:180, cassetteDepth:180, guideWidth:50, guideDepth:25, bottomAllowance:45, slatHeight:SLAT_HEIGHT_MM } as const;
 type XYZ = [number,number,number];
-type Face = { name:string; quad:Point[]; texture:[number,number,number,number]; shade?:number; headOnlyClip?:boolean };
+type Face = { name:string; quad:Point[]; visibleQuad?:Point[]; cut?:[Point,Point,Point]; texture:[number,number,number,number]; shade?:number; headOnlyClip?:boolean };
 export type ComponentGeometry = {
   faces:Face[]; clipQuad?:Point[]; recessDepthMm?:number; cassetteOutsetMm?:number; frameWidthBasis:number; frameHeightBasis:number;
   scaleSource:MetricHints['scaleSource']; cameraStatus:'assumed'|'unavailable'; metricStatus:'indicative';
@@ -66,7 +66,40 @@ function indicativeDepthDirection(points:Point[],iw:number,ih:number){
   return {x:dx*factor,y:dy*factor};
 }
 
-export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:number,ih:number,hints:MetricHints,reference?:{quad:Point[];hints:MetricHints;mountingMode:MountingMode},recessDepthMm?:number):ComponentGeometry{
+// Estimate one bounded normal over the widest aligned pair on this wall.
+// Use the span only for relief. Each window retains its own anchors and scale.
+export function wallRelief(q:Point[],windows:Point[][],iw:number,ih:number){
+  const spans:Point[][]=[];
+  for(const other of windows){
+    const [l,r]=q[0].x<other[0].x?[q,other]:[other,q];
+    if(l[1].x>=r[0].x)continue;
+    const span=[l[0],r[1],r[2],l[3]];
+    try{
+      if(!inReferencePlane(span,l)||!inReferencePlane(span,r))continue;
+      const aligned=[l,r].every(w=>[0,2].every(i=>{
+        const angle=(a:Point[])=>Math.atan2(a[i+1].y-a[i].y,a[i+1].x-a[i].x);
+        return Math.abs(angle(w)-angle(span))<.055;
+      }));
+      if(aligned)spans.push(span);
+    }catch{continue;}
+  }
+  const span=spans.sort((a,b)=>(b[1].x-b[0].x)-(a[1].x-a[0].x))[0];
+  if(!span)return null;
+  const d=indicativeDepthDirection(span,iw,ih);
+  if(!d)return null;
+  // A span widening towards the sill has verticals converging above.
+  // Keep the underside visible when the assumed focal length reverses pitch.
+  const width=(a:Point,b:Point)=>Math.abs(a.x-b.x);
+  const convergence=(width(span[2],span[3])-width(span[0],span[1]))/
+    Math.abs(span[3].y-span[0].y);
+  if(convergence>.01&&d.y>=0){
+    const slope=(span[1].y-span[0].y)/(span[1].x-span[0].x);
+    return {x:d.x,y:-Math.min(Math.sqrt(Math.max(0,.25-d.x*d.x)),Math.abs(slope*d.x)+Math.abs(d.y))};
+  }
+  return d;
+}
+
+export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:number,ih:number,hints:MetricHints,reference?:{quad:Point[];hints:MetricHints;mountingMode:MountingMode},recessDepthMm?:number,sharedDirection?:Point|null):ComponentGeometry{
   if(mode!=='OP_DE_DAG'&&mode!=='IN_DE_DAG')throw Error('Ongeldige montagemethode.');
   if(quad.length!==4||quad.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))throw Error('Vier geldige kozijnpunten vereist.');
   for(let i=0;i<4;i++){
@@ -113,7 +146,7 @@ export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:numbe
   const planar=(p:XYZ)=>projectHomography(h,{x:p[0]/W,y:p[1]/H});
   const depthKnown=mode==='IN_DE_DAG'&&typeof recessDepthMm==='number'&&Number.isFinite(recessDepthMm)&&recessDepthMm>=0&&recessDepthMm<=500;
   const cassetteOutsetMm=depthKnown?Math.max(0,COMPONENT_DIMENSIONS.cassetteDepth-recessDepthMm!):undefined;
-  const reliefDirection=mode==='OP_DE_DAG'&&!known?indicativeDepthDirection(quad,iw,ih):null;
+  const reliefDirection=mode==='OP_DE_DAG'?(sharedDirection??(!known||!pose?indicativeDepthDirection(quad,iw,ih):null)):null;
   const projectRelief=(p:XYZ)=>{
     const wall=planar(p),d=screenH/H*p[2];
     return {x:wall.x+d*reliefDirection!.x,y:wall.y+d*reliefDirection!.y};
@@ -197,16 +230,30 @@ export function rolluikComponentGeometry(quad:Point[],mode:MountingMode,iw:numbe
       add('cassette-wall-return',rect(outerLeft,-8,outerRight,0),[600,95,16,16],.77);
     }
     if(depth&&!inside){
+      // The material changes at source row 98 of 150. Model a visual
+      // 45-degree chamfer there, within the original dimension envelope.
+      const seam=98,cut=box*(150-seam)/150;
+      const knee=front.map(([x,,z])=>[x,-cut,z] as XYZ);
+      const toe=front.map(([x,,z])=>[x,0,z-cut] as XYZ);
       for(const [i,j,tone] of [[0,1,1.12],[1,2,.82],[2,3,.65],[3,0,.92]]){
-        const points=[back[i],back[j],front[j],front[i]],q=points.map(P);
+        const edge=i===2?toe:front;
+        const points=[back[i],back[j],edge[j],edge[i]],q=points.map(P);
         const area=q.reduce((s,p,k)=>s+p.x*q[(k+1)%4].y-p.y*q[(k+1)%4].x,0)/2;
-        if(area>.1)add('cassette-side',points,[600,95,16,16],tone);
+        if(area>.1){
+          add('cassette-side',points,[600,95,16,16],tone);
+          if(i===1||i===3)faces[faces.length-1].cut=[P(knee[i]),P(toe[i]),P(back[i])];
+        }
       }
-    }
-    add('cassette-front',depth?front:back,[0,0,1264,150]);
+      // Keep quad as the full measurement envelope for existing clients.
+      add('cassette-front',front,[0,0,1264,seam]);
+      faces[faces.length-1].visibleQuad=[front[0],front[1],knee[1],knee[0]].map(P);
+      const bevel=[knee[0],knee[1],toe[1],toe[0]],v=bevel.map(P);
+      if(v.reduce((a,p,i)=>a+p.x*v[(i+1)%4].y-p.y*v[(i+1)%4].x,0)>.2)
+        add('cassette-bevel',bevel,[0,seam,1264,150-seam],1);
+    }else add('cassette-front',back,[0,0,1264,150]);
     return faces;
   };
-  let faces:Face[],depthRendered=mode==='OP_DE_DAG'&&Boolean(known?pose:reliefDirection);
+  let faces:Face[],depthRendered=mode==='OP_DE_DAG'&&Boolean(reliefDirection||(known&&pose));
   try{
     faces=make(depthRendered);
     if(faces.some(f=>f.quad.some(p=>Math.abs(p.x)>iw*4||Math.abs(p.y)>ih*4)))throw Error('Onveilige projectie.');
@@ -241,6 +288,11 @@ export function renderRolluikComponents(rgb:Buffer,alpha:Buffer,geometry:Compone
   if(right<=left||bottom<=top)return {rgb:Buffer.alloc(3),alpha:Buffer.alloc(1),width:1,height:1,left:0,top:0};
   for(const face of geometry.faces){
     const faceClip=face.headOnlyClip?clip?.slice(0,1):clip;
+    const side=face.cut && (([a,b,c])=>{
+      const dist=(x:number,y:number)=>(b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x);
+      const sign=Math.sign(dist(c.x,c.y));
+      return (x:number,y:number)=>sign*dist(x,y)<0;
+    })(face.cut);
     const [x,y,w,sourceHeight]=face.texture,hh=face.name==='curtain'?(geometry.curtainTextureRows??sourceHeight):sourceHeight;
     const crgb=Buffer.alloc(w*hh*3),ca=Buffer.alloc(w*hh);
     for(let yy=0;yy<hh;yy++)for(let xx=0;xx<w;xx++){
@@ -251,9 +303,10 @@ export function renderRolluikComponents(rgb:Buffer,alpha:Buffer,geometry:Compone
       const s=(y+row)*1264+x+xx,d=yy*w+xx;ca[d]=face.shade===undefined?alpha[s]:255;
       for(let c=0;c<3;c++)crgb[d*3+c]=Math.min(255,Math.round(rgb[s*3+c]*(face.shade??1)));
     }
-    const warped=perspectiveWarpRgba(crgb,ca,w,hh,face.quad,{left,top,right,bottom},options?.filterRgb);
+    const warped=perspectiveWarpRgba(crgb,ca,w,hh,face.visibleQuad??face.quad,{left,top,right,bottom},options?.filterRgb);
     for(let yy=0;yy<warped.height;yy++)for(let xx=0;xx<warped.width;xx++){
       const dx=warped.offsetX+xx-left,dy=warped.offsetY+yy-top;if(dx<0||dy<0||dx>=width||dy>=height)continue;
+      if(side?.(dx+left+.5,dy+top+.5))continue;
       if(faceClip?.some(e=>e.a*(dx+left+.5)+e.b*(dy+top+.5)+e.c<0))continue;
       const s=(yy*warped.width+xx)*4,d=(dy*width+dx)*4,sa=warped.rgba[s+3]/255,da=out[d+3]/255,a=sa+da*(1-sa);
       if(!a)continue;

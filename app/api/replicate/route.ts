@@ -2,7 +2,7 @@ import { validateRolluikReference } from '@/lib/rolluik-reference';
 import { facadeCourseAnalysis } from "@/lib/masonry-analysis";
 import { masonryScaleHints } from "@/lib/masonry-scale";
 import type { MasonryResult } from "@/lib/masonry-courses";
-import { rolluikComponentGeometry, renderRolluikComponents } from "@/lib/rolluik-components";
+import { wallRelief, rolluikComponentGeometry, renderRolluikComponents } from "@/lib/rolluik-components";
 import { NextResponse } from "next/server";
 import Replicate from "replicate";
 import { cachedForeground } from "@/lib/foreground-cache";
@@ -678,6 +678,9 @@ export async function POST(req: Request) {
       }
     );
 
+    const wallWindows=preparedSelections.filter(({selection:s})=>s.productType==='ROLLUIKEN' &&
+      (s.mountingMode??'OP_DE_DAG')==='OP_DE_DAG' && s.coordinates.length===4)
+      .map(({selection:s})=>normalizePerspectiveQuad(s.coordinates).map(p=>({x:p.x*width,y:p.y*height})));
     const firstRolluik=preparedSelections.find(item=>item.selection.productType==='ROLLUIKEN');
     const referenceQuad=referenceInput?.coordinates??firstRolluik?.selection.coordinates;
     const referencePoints=referenceQuad?.length===4?normalizePerspectiveQuad(referenceQuad).map(p=>({x:p.x*width,y:p.y*height})):null;
@@ -837,7 +840,7 @@ export async function POST(req: Request) {
         const masonry = await facadeCourseAnalysis(originalBuffer, item.selection.coordinates);
         masonryResults.set(item.selection.id,masonry);
         const hints = masonryScaleHints(masonry);
-        const geometry = rolluikComponentGeometry(frameQuad, item.selection.mountingMode ?? "OP_DE_DAG", width, height, hints, reference, item.selection.recessDepthMm);
+        const geometry = rolluikComponentGeometry(frameQuad, item.selection.mountingMode ?? "OP_DE_DAG", width, height, hints, reference, item.selection.recessDepthMm, wallRelief(frameQuad,wallWindows,width,height));
         const overlay = renderRolluikComponents(baseRgbProduct, alpha, geometry, width, height, {
           filterRgb: true,
         });
