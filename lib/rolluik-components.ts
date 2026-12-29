@@ -318,3 +318,67 @@ export function renderRolluikComponents(rgb:Buffer,alpha:Buffer,geometry:Compone
   for(let i=0;i<productAlpha.length;i++){productAlpha[i]=out[i*4+3];for(let c=0;c<3;c++)productRgb[i*3+c]=out[i*4+c];}
   return {rgb:productRgb,alpha:productAlpha,width,height,left,top};
 }
+
+// Read repeated horizontal edges above the openings, independently of clicks.
+export function alignWallHeads(rows:{q:Point[],g:ComponentGeometry}[],gray:Uint8Array,w:number,h:number){
+  const sorted=rows.filter(r=>!r.g.clipQuad).sort((a,b)=>a.q[0].x-b.q[0].x);
+  const height=(q:Point[])=>((q[3].y-q[0].y)+(q[2].y-q[1].y))/2;
+  const cap=(r:typeof rows[number])=>r.g.faces.find(f=>f.name==='cassette-front')!.quad;
+  for(let i=0;i<sorted.length-1;i++){
+    const a=sorted[i],group=[a];
+    for(const b of sorted.slice(i+1)){
+      if(!wallRelief(a.q,[b.q],w,h))continue;
+      group.push(b);
+    }
+    if(group.length<2)continue;
+    const b=group[group.length-1],left=a.q[0],right=b.q[1],span=right.x-left.x;
+    const H=Math.min(...group.map(r=>height(r.q)));
+    if(H<80||span<80)continue;
+    const approx=(right.y-left.y)/span;
+    const step=Math.max(1,Math.round(H/480)),scores:number[]=[];
+    for(let k=-40;k<=40;k++){
+      const m=approx+k*.002;
+      let score=0;
+      for(let j=0;j<90;j++){
+        let sum=0,n=0;
+        for(let l=0;l<100;l++){
+          const x=Math.round(left.x+span*l/100),y=Math.round(left.y+m*(x-left.x)-H*(.10+j*.0025));
+          if(y<step||y>=h-step||x<0||x>=w)continue;
+          sum+=Math.max(-65,Math.min(65,gray[(y+step)*w+x]-gray[(y-step)*w+x]));
+          n++;
+        }
+        if(n>=85)score+=Math.abs(sum/n);
+      }
+      scores.push(score/90);
+    }
+    const peak=Math.max(...scores),index=scores.indexOf(peak);
+    if(peak<5||index===0||index===80||peak<1.35*scores.reduce((s,x)=>s+x,0)/81)continue;
+    // The top edge is below the sampled masonry. Allow for convergence
+    // towards the sill using the slope of the two outer bottom anchors.
+    const bottom=(b.q[2].y-a.q[3].y)/(b.q[2].x-a.q[3].x);
+    const measured=approx+(index-40)*.002;
+    const m=measured+(bottom-measured)*.12;
+    const level=(p:Point)=>p.y-m*p.x;
+    const heads=group.flatMap(r=>r.q.slice(0,2).map(level));
+    const tops=group.flatMap(r=>cap(r).slice(0,2).map(level));
+    if(Math.max(...heads)-Math.min(...heads)>.045*H||Math.max(...tops)-Math.min(...tops)>.05*H)continue;
+    const target=Math.min(...tops);
+    for(const r of group){
+      const [u,v]=cap(r),[,,br,bl]=r.q;
+      const move=(p:Point)=>{
+        const x=(p.x-u.x)/(v.x-u.x);
+        const base=bl.y+(br.y-bl.y)*(p.x-bl.x)/(br.x-bl.x);
+        const top=u.y+x*(v.y-u.y);
+        const join=r.q[0].y+(r.q[1].y-r.q[0].y)*(p.x-r.q[0].x)/(r.q[1].x-r.q[0].x);
+        return {x:p.x,y:p.y+(target+m*p.x-top)*Math.min(1,(base-p.y)/(base-join))};
+      };
+      for(const f of r.g.faces){
+        f.quad=f.quad.map(move);
+        if(f.visibleQuad)f.visibleQuad=f.visibleQuad.map(move);
+        if(f.cut)f.cut=[move(f.cut[0]),move(f.cut[1]),move(f.cut[2])];
+      }
+      r.g.notes.push('Bakken uitgelijnd op één montagelijn met de gevelrichting boven de kozijnen.');
+    }
+    for(const r of group.slice(1))sorted.splice(sorted.indexOf(r),1);
+  }
+}

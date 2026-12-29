@@ -2,7 +2,7 @@ import { validateRolluikReference } from '@/lib/rolluik-reference';
 import { facadeCourseAnalysis } from "@/lib/masonry-analysis";
 import { masonryScaleHints } from "@/lib/masonry-scale";
 import type { MasonryResult } from "@/lib/masonry-courses";
-import { wallRelief, rolluikComponentGeometry, renderRolluikComponents } from "@/lib/rolluik-components";
+import { alignWallHeads, wallRelief, rolluikComponentGeometry, renderRolluikComponents } from "@/lib/rolluik-components";
 import { NextResponse } from "next/server";
 import Replicate from "replicate";
 import { cachedForeground } from "@/lib/foreground-cache";
@@ -689,6 +689,22 @@ export async function POST(req: Request) {
     const masonryResults = new Map<string,MasonryResult>();
     const geometryResults = new Map<string, ReturnType<typeof rolluikComponentGeometry>>();
 
+    const wallRows=[];
+    for(const item of generated){
+        if(!item||item.selection.productType!=='ROLLUIKEN'||item.selection.coordinates?.length!==4)continue;
+        const frameQuad = normalizePerspectiveQuad(item.selection.coordinates).map(point => ({x:point.x*width,y:point.y*height}));
+        const masonry = await facadeCourseAnalysis(originalBuffer, item.selection.coordinates);
+        masonryResults.set(item.selection.id,masonry);
+        const hints = masonryScaleHints(masonry);
+        const geometry = rolluikComponentGeometry(frameQuad, item.selection.mountingMode ?? "OP_DE_DAG", width, height, hints, reference, item.selection.recessDepthMm, wallRelief(frameQuad,wallWindows,width,height));
+        geometryResults.set(item.selection.id,geometry);
+        if(!geometry.clipQuad)wallRows.push({q:frameQuad,g:geometry});
+    }
+    if(wallRows.length>1){
+      const gray=await sharp(originalBuffer).removeAlpha().greyscale().raw().toBuffer();
+      alignWallHeads(wallRows,gray,width,height);
+    }
+
     for (let index = 0; index < generated.length; index++) {
       const item = generated[index];
       if (!item) {
@@ -836,11 +852,7 @@ export async function POST(req: Request) {
       let overlayTop = item.bounds.top;
 
       if (isDirectRolluik && canPerspectiveWarp) {
-        const frameQuad = normalizePerspectiveQuad(item.selection.coordinates).map(point => ({x:point.x*width,y:point.y*height}));
-        const masonry = await facadeCourseAnalysis(originalBuffer, item.selection.coordinates);
-        masonryResults.set(item.selection.id,masonry);
-        const hints = masonryScaleHints(masonry);
-        const geometry = rolluikComponentGeometry(frameQuad, item.selection.mountingMode ?? "OP_DE_DAG", width, height, hints, reference, item.selection.recessDepthMm, wallRelief(frameQuad,wallWindows,width,height));
+        const geometry = geometryResults.get(item.selection.id)!;
         const overlay = renderRolluikComponents(baseRgbProduct, alpha, geometry, width, height, {
           filterRgb: true,
         });
