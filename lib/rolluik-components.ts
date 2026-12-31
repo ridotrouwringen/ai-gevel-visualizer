@@ -295,13 +295,29 @@ export function renderRolluikComponents(rgb:Buffer,alpha:Buffer,geometry:Compone
     })(face.cut);
     const [x,y,w,sourceHeight]=face.texture,hh=face.name==='curtain'?(geometry.curtainTextureRows??sourceHeight):sourceHeight;
     const crgb=Buffer.alloc(w*hh*3),ca=Buffer.alloc(w*hh);
-    for(let yy=0;yy<hh;yy++)for(let xx=0;xx<w;xx++){
+    // Soft daylight occlusion in product coordinates, before perspective.
+    // The box shades the curtain, the shallow rails shade its edges.
+    const curtain=face.name==='curtain';
+    const rail=face.name==='left-guide'||face.name==='right-guide';
+    const body=geometry.frameHeightBasis-COMPONENT_DIMENSIONS.bottomAllowance-
+      (geometry.clipQuad?COMPONENT_DIMENSIONS.cassetteHeight:0);
+    const opening=geometry.frameWidthBasis-(geometry.clipQuad?2*COMPONENT_DIMENSIONS.guideWidth:0);
+    const edgeLight=new Float32Array(w).fill(1);
+    if(curtain)for(let i=0;i<w;i++){
+      const gap=Math.min(i+.5,w-i-.5)*opening/w;
+      edgeLight[i]=1-.21*Math.exp(-gap/(COMPONENT_DIMENSIONS.guideDepth*.44));
+    }
+    for(let yy=0;yy<hh;yy++){
+      const below=(yy+.5)/hh*(curtain?body:body+COMPONENT_DIMENSIONS.bottomAllowance);
+      const light=curtain||rail?1-(rail ? .20 : .32)*Math.exp(-below/(COMPONENT_DIMENSIONS.cassetteDepth*.32)):1;
+      for(let xx=0;xx<w;xx++){
       // Rows 203 and 826 match on a slat shoulder, 15 pitches apart.
       // The dark bottom seal at rows 872–884 must never enter the loop.
       const row=face.name==='curtain'&&hh>sourceHeight&&yy>=826
         ?203+(yy-826)%623:yy;
       const s=(y+row)*1264+x+xx,d=yy*w+xx;ca[d]=face.shade===undefined?alpha[s]:255;
-      for(let c=0;c<3;c++)crgb[d*3+c]=Math.min(255,Math.round(rgb[s*3+c]*(face.shade??1)));
+      for(let c=0;c<3;c++)crgb[d*3+c]=Math.min(255,Math.round(rgb[s*3+c]*(face.shade??1)*light*edgeLight[xx]));
+    }
     }
     const warped=perspectiveWarpRgba(crgb,ca,w,hh,face.visibleQuad??face.quad,{left,top,right,bottom},options?.filterRgb);
     for(let yy=0;yy<warped.height;yy++)for(let xx=0;xx<warped.width;xx++){

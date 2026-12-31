@@ -686,9 +686,13 @@ export async function POST(req: Request) {
     const referencePoints=referenceQuad?.length===4?normalizePerspectiveQuad(referenceQuad).map(p=>({x:p.x*width,y:p.y*height})):null;
     const reference=referencePoints?{quad:referencePoints,hints:masonryScaleHints(await facadeCourseAnalysis(originalBuffer,referenceQuad!)),mountingMode:referenceInput?.mountingMode??firstRolluik?.selection.mountingMode??'OP_DE_DAG' as const}:undefined;
     let currentBuffer: Buffer = originalBuffer;
+    const batch=generated.every(item=>item?.selection.productType==='ROLLUIKEN' &&
+      item.selection.coordinates?.length===4 && item.generatedBuffer);
+    const layers: {input:Buffer,raw:{width:number,height:number,channels:4},left:number,top:number}[]=[];
     const masonryResults = new Map<string,MasonryResult>();
     const geometryResults = new Map<string, ReturnType<typeof rolluikComponentGeometry>>();
 
+    const materials=new Map<string,{productCrop:Buffer,productWidth:number,productHeight:number,alpha:Buffer,baseRgbProduct:Buffer}>();
     const wallRows=[];
     for(const item of generated){
         if(!item||item.selection.productType!=='ROLLUIKEN'||item.selection.coordinates?.length!==4)continue;
@@ -736,109 +740,117 @@ export async function POST(req: Request) {
       // otherwise a visually correct width can still leave empty height.
       const isDirectRolluik = item.selection.productType === "ROLLUIKEN" && Boolean(item.generatedBuffer);
 
-      const source = await sharp(resolvedGeneratedBuffer)
-        .trim({
-          background: { r: 255, g: 255, b: 255 },
-          threshold: isDirectRolluik ? 12 : 25,
-        })
-        .ensureAlpha()
-        .raw()
-        .toBuffer({ resolveWithObject: true });
+      const key=item.selection.systemColor;
+      let material=isDirectRolluik?materials.get(key):undefined;
+      if(!material){
+        const source = await sharp(resolvedGeneratedBuffer)
+          .trim({
+            background: { r: 255, g: 255, b: 255 },
+            threshold: isDirectRolluik ? 12 : 25,
+          })
+          .ensureAlpha()
+          .raw()
+          .toBuffer({ resolveWithObject: true });
 
-      let contentLeft = source.info.width;
-      let contentTop = source.info.height;
-      let contentRight = -1;
-      let contentBottom = -1;
+        let contentLeft = source.info.width;
+        let contentTop = source.info.height;
+        let contentRight = -1;
+        let contentBottom = -1;
 
-      for (let y = 0; y < source.info.height; y++) {
-        for (let x = 0; x < source.info.width; x++) {
-          const p = (y * source.info.width + x) * 4;
-          const r = source.data[p];
-          const g = source.data[p + 1];
-          const b = source.data[p + 2];
-          const a = source.data[p + 3];
-          if (a < 8) continue;
-          const distance = 255 - Math.min(r, g, b);
-          if (distance > 18) {
-            contentLeft = Math.min(contentLeft, x);
-            contentTop = Math.min(contentTop, y);
-            contentRight = Math.max(contentRight, x);
-            contentBottom = Math.max(contentBottom, y);
+        for (let y = 0; y < source.info.height; y++) {
+          for (let x = 0; x < source.info.width; x++) {
+            const p = (y * source.info.width + x) * 4;
+            const r = source.data[p];
+            const g = source.data[p + 1];
+            const b = source.data[p + 2];
+            const a = source.data[p + 3];
+            if (a < 8) continue;
+            const distance = 255 - Math.min(r, g, b);
+            if (distance > 18) {
+              contentLeft = Math.min(contentLeft, x);
+              contentTop = Math.min(contentTop, y);
+              contentRight = Math.max(contentRight, x);
+              contentBottom = Math.max(contentBottom, y);
+            }
           }
         }
-      }
 
-      if (contentRight < contentLeft || contentBottom < contentTop) {
-        throw new Error("Het AI-product bevat geen bruikbaar productgebied.");
-      }
+        if (contentRight < contentLeft || contentBottom < contentTop) {
+          throw new Error("Het AI-product bevat geen bruikbaar productgebied.");
+        }
 
-      const contentWidth = contentRight - contentLeft + 1;
-      const contentHeight = contentBottom - contentTop + 1;
+        const contentWidth = contentRight - contentLeft + 1;
+        const contentHeight = contentBottom - contentTop + 1;
 
-      const productCrop = await sharp(source.data, {
-        raw: {
-          width: source.info.width,
-          height: source.info.height,
-          channels: 4,
-        },
-      })
-        .extract({
-          left: contentLeft,
-          top: contentTop,
-          width: contentWidth,
-          height: contentHeight,
+        const productCrop = await sharp(source.data, {
+          raw: {
+            width: source.info.width,
+            height: source.info.height,
+            channels: 4,
+          },
         })
-.png()
-        .toBuffer();
+          .extract({
+            left: contentLeft,
+            top: contentTop,
+            width: contentWidth,
+            height: contentHeight,
+          })
+  .png()
+          .toBuffer();
 
-      // Fit the isolated product to the full selected area for this test.
-      // The contain experiment left roller shutters too narrow; physical
-      // proportions will need to be handled with product geometry/scale later.
-      // Normalize the isolated AI product to the selection bounding box first.
-      // The four user-selected corners are then used as the authoritative
-      // perspective geometry; the AI is never asked to invent that geometry.
-      // For the direct roller-shutter asset, keep the cropped source at its
-      // native resolution until the perspective warp. Resizing it to the
-      // rectangular mask bounds first introduced a second geometry/resampling
-      // step and could make the visible product sit inside, rather than exactly
-      // on, the four user-selected corners.
-      const productPixels = isDirectRolluik
-        ? await sharp(productCrop)
-            .ensureAlpha()
-            .raw()
-            .toBuffer({ resolveWithObject: true })
-        : await sharp(productCrop)
-            .resize(localWidth, localHeight, {
-              fit: "fill",
-              background: { r: 255, g: 255, b: 255, alpha: 0 },
-              position: "centre",
-            })
-            .ensureAlpha()
-            .raw()
-            .toBuffer({ resolveWithObject: true });
+        // Fit the isolated product to the full selected area for this test.
+        // The contain experiment left roller shutters too narrow; physical
+        // proportions will need to be handled with product geometry/scale later.
+        // Normalize the isolated AI product to the selection bounding box first.
+        // The four user-selected corners are then used as the authoritative
+        // perspective geometry; the AI is never asked to invent that geometry.
+        // For the direct roller-shutter asset, keep the cropped source at its
+        // native resolution until the perspective warp. Resizing it to the
+        // rectangular mask bounds first introduced a second geometry/resampling
+        // step and could make the visible product sit inside, rather than exactly
+        // on, the four user-selected corners.
+        const productPixels = isDirectRolluik
+          ? await sharp(productCrop)
+              .ensureAlpha()
+              .raw()
+              .toBuffer({ resolveWithObject: true })
+          : await sharp(productCrop)
+              .resize(localWidth, localHeight, {
+                fit: "fill",
+                background: { r: 255, g: 255, b: 255, alpha: 0 },
+                position: "centre",
+              })
+              .ensureAlpha()
+              .raw()
+              .toBuffer({ resolveWithObject: true });
 
-      const productWidth = productPixels.info.width;
-      const productHeight = productPixels.info.height;
-      const alpha = isDirectRolluik
-        ? makeEdgeConnectedBackgroundAlphaRgba(
-            productPixels.data,
-            productWidth,
-            productHeight
-          )
-        : Buffer.from(
-            Array.from({ length: productWidth * productHeight }, (_, i) => productPixels.data[i * 4 + 3])
-          );
+        const productWidth = productPixels.info.width;
+        const productHeight = productPixels.info.height;
+        const alpha = isDirectRolluik
+          ? makeEdgeConnectedBackgroundAlphaRgba(
+              productPixels.data,
+              productWidth,
+              productHeight
+            )
+          : Buffer.from(
+              Array.from({ length: productWidth * productHeight }, (_, i) => productPixels.data[i * 4 + 3])
+            );
 
-      let baseRgbProduct: Buffer = Buffer.alloc(productWidth * productHeight * 3);
-      for (let i = 0, p = 0, q = 0; i < alpha.length; i++, p += 4, q += 3) {
-        baseRgbProduct[q] = productPixels.data[p];
-        baseRgbProduct[q + 1] = productPixels.data[p + 1];
-        baseRgbProduct[q + 2] = productPixels.data[p + 2];
+        let baseRgbProduct: Buffer = Buffer.alloc(productWidth * productHeight * 3);
+        for (let i = 0, p = 0, q = 0; i < alpha.length; i++, p += 4, q += 3) {
+          baseRgbProduct[q] = productPixels.data[p];
+          baseRgbProduct[q + 1] = productPixels.data[p + 1];
+          baseRgbProduct[q + 2] = productPixels.data[p + 2];
+        }
+
+        if (isDirectRolluik) {
+          baseRgbProduct = colourRolluikRgb(baseRgbProduct, alpha, productWidth, productHeight, item.selection.systemColor);
+        }
+
+        material={productCrop,productWidth,productHeight,alpha,baseRgbProduct};
+        if(isDirectRolluik)materials.set(key,material);
       }
-
-      if (isDirectRolluik) {
-        baseRgbProduct = colourRolluikRgb(baseRgbProduct, alpha, productWidth, productHeight, item.selection.systemColor);
-      }
+      const {productCrop,productWidth,productHeight,alpha,baseRgbProduct}=material;
 
       const canPerspectiveWarp =
         item.selection.productType !== "KNIKARMSCHERMEN" &&
@@ -934,7 +946,11 @@ export async function POST(req: Request) {
       }
       if (productCoverage) item.maskRaw = productCoverage;
 
-      currentBuffer = await compositeGeneratedProduct(
+      if(batch){
+        const raw={width:overlayWidth,height:overlayHeight,channels:3 as const};
+        const input=await sharp(overlayRgb,{raw}).joinChannel(combinedAlpha,{raw:{...raw,channels:1}}).raw().toBuffer();
+        layers.push({input,raw:{...raw,channels:4},left:overlayLeft,top:overlayTop});
+      }else currentBuffer = await compositeGeneratedProduct(
         currentBuffer,
         overlayRgb,
         combinedAlpha,
@@ -944,6 +960,8 @@ export async function POST(req: Request) {
         overlayTop
       );
     }
+
+    if(layers.length)currentBuffer=await sharp(originalBuffer).composite(layers).png().toBuffer();
 
     // Restore original pixels of detected foreground objects only where they
     // overlap roller-shutter selections, keeping poles in front of the product.
@@ -984,9 +1002,15 @@ export async function POST(req: Request) {
       ...(geometryResults.has(item!.selection.id) ? {geometry: geometryResults.get(item!.selection.id)} : {}),
     }));
 
+    // Leave room for base64 expansion and selection metadata on preview hosts.
+    let mime="image/png";
+    if(batch&&currentBuffer.length>3000000){
+      const compact=await sharp(currentBuffer).webp({lossless:true,effort:2}).toBuffer();
+      if(compact.length<currentBuffer.length){currentBuffer=compact;mime="image/webp";}
+    }
     return NextResponse.json({
       success: true,
-      imageUrl: bufferToDataUri(currentBuffer, "image/png"),
+      imageUrl: bufferToDataUri(currentBuffer, mime),
       model: "google/nano-banana",
       selectionCount: validSelections.length,
       results,
