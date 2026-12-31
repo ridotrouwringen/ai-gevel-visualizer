@@ -700,7 +700,11 @@ export async function POST(req: Request) {
         const masonry = await facadeCourseAnalysis(originalBuffer, item.selection.coordinates);
         masonryResults.set(item.selection.id,masonry);
         const hints = masonryScaleHints(masonry);
-        const geometry = rolluikComponentGeometry(frameQuad, item.selection.mountingMode ?? "OP_DE_DAG", width, height, hints, reference, item.selection.recessDepthMm, wallRelief(frameQuad,wallWindows,width,height));
+        const mode=item.selection.mountingMode ?? "OP_DE_DAG";
+        const defaultRecess=mode==="IN_DE_DAG" && item.selection.recessDepthMm===undefined;
+        const geometry = rolluikComponentGeometry(frameQuad, mode, width, height, hints, reference,
+          defaultRecess ? 70 : item.selection.recessDepthMm, wallRelief(frameQuad,wallWindows,width,height));
+        if(defaultRecess)geometry.notes.push("Voor de negge is de standaarddiepte van 7 cm aangenomen.");
         geometryResults.set(item.selection.id,geometry);
         if(!geometry.clipQuad)wallRows.push({q:frameQuad,g:geometry});
     }

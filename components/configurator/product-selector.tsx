@@ -104,7 +104,7 @@ export function ProductSelector() {
           <div className="space-y-1">
             <label htmlFor="recess-depth" className="block text-sm font-medium">Geschatte neggediepte (cm, optioneel)</label>
             <input id="recess-depth" type="number" min="0" max="50" step="0.1" inputMode="decimal"
-              aria-describedby="recess-depth-help" placeholder="Onbekend"
+              aria-describedby="recess-depth-help" placeholder="7"
               className="w-full rounded border border-gray-300 p-2 text-sm"
               value={selectedMask.recessDepthMm===undefined?'':selectedMask.recessDepthMm/10}
               onChange={event=>{
@@ -114,7 +114,7 @@ export function ProductSelector() {
                 else if(Number.isFinite(cm)&&cm>=0&&cm<=50)
                   updateMask(selectedMask.id,{recessDepthMm:Math.round(cm*10)});
               }}/>
-            <p id="recess-depth-help" className="text-xs text-gray-500">Alleen voor dit kozijn. Laat leeg als de diepte onbekend is.</p>
+            <p id="recess-depth-help" className="text-xs text-gray-500">Leeg laten gebruikt 7 cm. De bak van 18 cm steekt dan 11 cm vóór de gevel uit. Een eigen maat geldt alleen voor dit kozijn.</p>
           </div>
         )}
       </div>}
