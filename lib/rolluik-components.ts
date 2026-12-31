@@ -302,6 +302,10 @@ export function renderRolluikComponents(rgb:Buffer,alpha:Buffer,geometry:Compone
     const body=geometry.frameHeightBasis-COMPONENT_DIMENSIONS.bottomAllowance-
       (geometry.clipQuad?COMPONENT_DIMENSIONS.cassetteHeight:0);
     const opening=geometry.frameWidthBasis-(geometry.clipQuad?2*COMPONENT_DIMENSIONS.guideWidth:0);
+    // Panel including its frame. Offsets are visual defaults in mm.
+    const cassette=face.name==='cassette-front';
+    const boxWidth=geometry.frameWidthBasis+(geometry.clipQuad?0:2*COMPONENT_DIMENSIONS.guideWidth);
+    const panelLeft=Math.min(25,(boxWidth-400)/2);
     const edgeLight=new Float32Array(w).fill(1);
     if(curtain)for(let i=0;i<w;i++){
       const gap=Math.min(i+.5,w-i-.5)*opening/w;
@@ -315,7 +319,16 @@ export function renderRolluikComponents(rgb:Buffer,alpha:Buffer,geometry:Compone
       // The dark bottom seal at rows 872–884 must never enter the loop.
       const row=face.name==='curtain'&&hh>sourceHeight&&yy>=826
         ?203+(yy-826)%623:yy;
-      const s=(y+row)*1264+x+xx,d=yy*w+xx;ca[d]=face.shade===undefined?alpha[s]:255;
+      let s=(y+row)*1264+x+xx;
+      if(cassette){
+        // Remove the baked-in panel and shadow using bare metal on the same row.
+        if(xx>=10&&xx<560&&yy>=21&&yy<98)s=yy*1264+560+xx;
+        const u=((xx+.5)*boxWidth/w-panelLeft)/400;
+        const v=((yy+.5)*COMPONENT_DIMENSIONS.cassetteHeight/150-30)/60;
+        if(boxWidth>=400&&u>=0&&u<1&&v>=0&&v<1)
+          s=(23+Math.floor(v*65))*1264+20+Math.floor(u*520);
+      }
+      const d=yy*w+xx;ca[d]=face.shade===undefined?alpha[s]:255;
       for(let c=0;c<3;c++)crgb[d*3+c]=Math.min(255,Math.round(rgb[s*3+c]*(face.shade??1)*light*edgeLight[xx]));
     }
     }

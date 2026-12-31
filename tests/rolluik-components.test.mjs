@@ -74,3 +74,21 @@ test('component edges clip on all photo edges/corners and preserve every pixel o
   assert.ok(changed>0);
  }
 });
+
+test('solar cells keep their projected size across widths, colours and mountings',async()=>{
+ const {rgb,alpha}=await asset();
+ for(const colour of ['RAL_9005','RAL_7016','RAL_9001','RAL_9010']){
+  const painted=colourRolluikRgb(rgb,alpha,1264,1090,colour);
+  for(const mode of ['IN_DE_DAG','OP_DE_DAG'])for(const width of [600,2400]){
+   const q=quad.map(p=>({...p,x:p.x===400?100+width/5:p.x}));
+   const g=rolluikComponentGeometry(q,mode,800,600,hints,undefined,70);
+   const front=g.faces.find(f=>f.name==='cassette-front');
+   const r=renderRolluikComponents(painted,alpha,{...g,faces:[front]},800,600);
+   const blue=[];
+   for(let i=0;i<r.alpha.length;i++)if(r.alpha[i]>200&&r.rgb[i*3+2]-r.rgb[i*3]>35&&r.rgb[i*3+2]>2*r.rgb[i*3])blue.push([i%r.width,Math.floor(i/r.width)]);
+   const span=k=>Math.max(...blue.map(p=>p[k]))-Math.min(...blue.map(p=>p[k]))+1;
+   // Active area is 484/520 by 51/65 of the framed 80 x 12 px module.
+   assert.ok(Math.abs(span(0)-74.5)<3&&Math.abs(span(1)-9.4)<2,[colour,mode,width,span(0),span(1)].join(' '));
+  }
+ }
+});
