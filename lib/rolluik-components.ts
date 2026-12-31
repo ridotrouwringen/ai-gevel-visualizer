@@ -296,10 +296,10 @@ export function renderRolluikComponents(rgb:Buffer,alpha:Buffer,geometry:Compone
     const [x,y,w,sourceHeight]=face.texture,hh=face.name==='curtain'?(geometry.curtainTextureRows??sourceHeight):sourceHeight;
     const crgb=Buffer.alloc(w*hh*3),ca=Buffer.alloc(w*hh);
     for(let yy=0;yy<hh;yy++)for(let xx=0;xx<w;xx++){
-      // Continue the approved curtain texture at its existing pitch. The lower
-      // 623-source-pixel block contains 15 full lamella cycles; top details
-      // remain once, and only additional rows repeat for a taller product.
-      const row=yy<sourceHeight?yy:sourceHeight-623+(yy-sourceHeight)%623;
+      // Rows 203 and 826 match on a slat shoulder, 15 pitches apart.
+      // The dark bottom seal at rows 872–884 must never enter the loop.
+      const row=face.name==='curtain'&&hh>sourceHeight&&yy>=826
+        ?203+(yy-826)%623:yy;
       const s=(y+row)*1264+x+xx,d=yy*w+xx;ca[d]=face.shade===undefined?alpha[s]:255;
       for(let c=0;c<3;c++)crgb[d*3+c]=Math.min(255,Math.round(rgb[s*3+c]*(face.shade??1)));
     }
