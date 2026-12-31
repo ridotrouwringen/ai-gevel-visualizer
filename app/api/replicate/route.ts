@@ -1,4 +1,4 @@
-import { validateRolluikReference } from '@/lib/rolluik-reference';
+import { scaleNeighbour, validateRolluikReference } from '@/lib/rolluik-reference';
 import { facadeCourseAnalysis } from "@/lib/masonry-analysis";
 import { masonryScaleHints } from "@/lib/masonry-scale";
 import type { MasonryResult } from "@/lib/masonry-courses";
@@ -694,17 +694,30 @@ export async function POST(req: Request) {
 
     const materials=new Map<string,{productCrop:Buffer,productWidth:number,productHeight:number,alpha:Buffer,baseRgbProduct:Buffer}>();
     const wallRows=[];
+    const scaleWindows=[];
     for(const item of generated){
         if(!item||item.selection.productType!=='ROLLUIKEN'||item.selection.coordinates?.length!==4)continue;
         const frameQuad = normalizePerspectiveQuad(item.selection.coordinates).map(point => ({x:point.x*width,y:point.y*height}));
         const masonry = await facadeCourseAnalysis(originalBuffer, item.selection.coordinates);
         masonryResults.set(item.selection.id,masonry);
         const hints = masonryScaleHints(masonry);
-        const mode=item.selection.mountingMode ?? "OP_DE_DAG";
+        scaleWindows.push({item,quad:frameQuad,hints,support:masonry.agreeingPatches,
+          number:item.selection.sequenceNumber??scaleWindows.length+1,mountingMode:item.selection.mountingMode??"OP_DE_DAG"});
+    }
+    for(const current of scaleWindows){
+        const {item,quad:frameQuad,hints,mountingMode:mode}=current;
+        const donor=scaleNeighbour(current,scaleWindows);
+        const selectedReference=donor??(hints.courseUnit===null&&scaleWindows.length>1?undefined:reference);
         const defaultRecess=mode==="IN_DE_DAG" && item.selection.recessDepthMm===undefined;
-        const geometry = rolluikComponentGeometry(frameQuad, mode, width, height, hints, reference,
+        const geometry = rolluikComponentGeometry(frameQuad, mode, width, height, hints, selectedReference,
           defaultRecess ? 70 : item.selection.recessDepthMm, wallRelief(frameQuad,wallWindows,width,height));
         if(defaultRecess)geometry.notes.push("Voor de negge is de standaarddiepte van 7 cm aangenomen.");
+        if(hints.courseUnit===null&&scaleWindows.length>1){
+          geometry.notes=geometry.notes.filter(n=>!n.startsWith("Schaal uit getelde steenlagen"));
+          geometry.notes.push(donor&&geometry.referenceStatus==="shared"
+            ? "Kozijn "+current.number+" — steenlagen onvoldoende herkenbaar. Schaal overgenomen van kozijn "+donor.number+" en aangepast aan het perspectief (60 mm per laag aangenomen)."
+            : "Kozijn "+current.number+" — geen betrouwbare schaal van een ander kozijn gevonden. Verhoudingen zijn indicatief.");
+        }
         geometryResults.set(item.selection.id,geometry);
         if(!geometry.clipQuad)wallRows.push({q:frameQuad,g:geometry});
     }

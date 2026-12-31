@@ -33,3 +33,27 @@ export function inReferencePlane(reference:Point[],quad:Point[]){
   const snap=(v:number)=>Math.abs(v)<1e-10?0:Math.abs(v-1)<1e-10?1:v;
   return error<=.08?{width:snap(width),height:snap(height),x:snap((q[0].x+q[3].x)/2),y:snap((q[0].y+q[1].y)/2)}:null;
 }
+
+type ScaleWindow={quad:Point[],hints:{courseUnit:number|null},support:number,number:number};
+// Only independent masonry readings can supply another window's scale.
+export function scaleNeighbour<T extends ScaleWindow>(target:T,windows:T[]){
+  if(target.hints.courseUnit!==null)return;
+  const candidates=windows.flatMap(source=>{
+    const unit=source.hints.courseUnit;
+    if(source===target||!unit||source.support<2)return [];
+    const a=source.quad,b=target.quad;
+    const plane=inReferencePlane(a,b);
+    if(!plane||!inReferencePlane(b,a))return [];
+    const height=(q:Point[])=>(q[3].y+q[2].y-q[0].y-q[1].y)/2;
+    const ratio=plane.height*height(a)/height(b);
+    if(ratio<.65||ratio>1.55)return [];
+    const distance=Math.hypot(a[0].x-b[0].x,a[0].y-b[0].y)/height(b);
+    const layers=plane.height/unit;
+    if(distance>3||layers<7||layers>250)return [];
+    return [{source,layers,distance,row:Math.abs(plane.y)<.12}];
+  });
+  const sameRow=candidates.filter(c=>c.row);
+  const pool=sameRow.length?sameRow:candidates;
+  const supported=pool.filter(c=>pool.filter(d=>Math.abs(d.layers-c.layers)<=.12*c.layers).length>pool.length/2);
+  return supported.sort((a,b)=>b.source.support-a.source.support||a.distance-b.distance||a.source.number-b.source.number)[0]?.source;
+}
