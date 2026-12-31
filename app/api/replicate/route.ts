@@ -5,7 +5,7 @@ import type { MasonryResult } from "@/lib/masonry-courses";
 import { alignWallHeads, wallRelief, rolluikComponentGeometry, renderRolluikComponents } from "@/lib/rolluik-components";
 import { NextResponse } from "next/server";
 import Replicate from "replicate";
-import { cachedForeground } from "@/lib/foreground-cache";
+import { cachedForeground, crossingLeaves } from "@/lib/foreground-cache";
 import { colourRolluikRgb } from "@/lib/rolluik-colour";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -433,7 +433,7 @@ function collectForegroundMaskLayers(value: unknown, output: ForegroundMaskLayer
   return output;
 }
 
-async function detectForegroundLamp(image: string, apiKey: string, width: number, height: number): Promise<Buffer | null> {
+async function detectForegroundObjects(image: string, apiKey: string, width: number, height: number): Promise<Buffer | null> {
   const response = await fetch("https://api.replicate.com/v1/predictions", {
     method: "POST",
     headers: {
@@ -445,7 +445,7 @@ async function detectForegroundLamp(image: string, apiKey: string, width: number
       version: "vufinder/sam3:1bf97763d5dfd3a1584adca913a8ef4b43c684fca97e04e39e4c50a3a5e09650",
       input: {
         image,
-        prompts: [JSON.stringify({ text: "lamp post" })],
+        prompts: ["lamp post", "foreground tree branches with leaves"].map(text=>JSON.stringify({text})),
         confidence_threshold: 0.35,
         visualize: false,
         offset_masks: true,
@@ -638,7 +638,7 @@ export async function POST(req: Request) {
     // If detection fails, keep the existing composite unchanged.
     const hasRollerShutter = validSelections.some((selection) => selection.productType === "ROLLUIKEN");
     const foregroundMaskPromise = hasRollerShutter
-      && apiKey ? cachedForeground(orientedImage, () => detectForegroundLamp(orientedImage, apiKey, width, height)).catch((error) => {
+      && apiKey ? cachedForeground(orientedImage, () => detectForegroundObjects(orientedImage, apiKey, width, height)).catch((error) => {
           console.warn("Voorgrondherkenning overgeslagen:", error);
           return null;
         })
@@ -983,21 +983,22 @@ export async function POST(req: Request) {
     // Restore original pixels of detected foreground objects only where they
     // overlap roller-shutter selections, keeping poles in front of the product.
     const foregroundMask = await foregroundMaskPromise;
-    if (foregroundMask) {
+    if (hasRollerShutter) {
+      const originalRgb = await sharp(originalBuffer).removeAlpha().toColourspace("srgb").raw().toBuffer();
+      const coverage=Buffer.alloc(width*height);
       const restoreMask = Buffer.alloc(width * height);
       for (const item of generated) {
         if (!item || item.selection.productType !== "ROLLUIKEN") continue;
         for (let i = 0; i < restoreMask.length; i++) {
-          if (foregroundMask[i] > 0 && item.maskRaw[i] > 0) restoreMask[i] = 255;
+          if(item.maskRaw[i])coverage[i]=255;
         }
       }
 
+      const leaves=crossingLeaves(originalRgb,coverage,width,height);
+      for(let i=0;i<coverage.length;i++){
+        if(coverage[i]&&(leaves[i]||foregroundMask?.[i]))restoreMask[i]=255;
+      }
       if (restoreMask.some((value) => value > 0)) {
-        const originalRgb = await sharp(originalBuffer)
-          .removeAlpha()
-          .toColourspace("srgb")
-          .raw()
-          .toBuffer();
         const originalForeground = await sharp(originalRgb, {
           raw: { width, height, channels: 3 },
         })
